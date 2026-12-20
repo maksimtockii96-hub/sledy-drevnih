@@ -52,6 +52,6 @@ export const chat = {
     return true;
   },
   show() { if (!el) return; el.hidden = false; chat.open = true; list.scrollTop = list.scrollHeight; setTimeout(() => input.focus(), 50); },
-  hide() { if (!el) return; el.hidden = true; chat.open = false; if (chat.onHide) chat.onHide(); },
+  hide() { if (!el || !chat.open) return; el.hidden = true; chat.open = false; if (chat.onHide) chat.onHide(); },
   onHide: null,
 };
