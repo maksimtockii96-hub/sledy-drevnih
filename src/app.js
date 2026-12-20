@@ -77,8 +77,9 @@ function scheduleTick() {
 }
 scheduleTick();
 
-function onMessage(m) {
+function onMessage(m, isUpdate) {
   if (!game || m.game_id !== game.id) return;
+  if (isUpdate) { chat.update(m); return; }
   const fresh = chat.add(m);
   if (fresh && m.author !== user.id && !chat.open) { unread++; sfx.msg(); render(); }
 }
@@ -344,7 +345,9 @@ async function openGame(id) {
     const g = await api.getGame(id);
     if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
     setGame(g);
-    chat.init(user.id, (text) => api.sendMessage(g.id, user.name, text).then((m) => chat.add(m)));
+    chat.init(user.id,
+      (text, replyTo) => api.sendMessage(g.id, user.name, text, replyTo).then((m) => chat.add(m)),
+      (id, emoji) => api.toggleReaction(id, emoji));
     chat.reset();
     loadMessages(false);
     unsub = api.subscribe(id, (row) => setGame(row), onMessage);

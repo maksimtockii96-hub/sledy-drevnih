@@ -239,3 +239,18 @@ body.in-game { overflow: hidden; }
 .ms-num { font-weight: 900; font-size: 17px; font-variant-numeric: tabular-nums; }
 .ms-sep { color: #b9a988; font-weight: 700; }
 .match-score .lead { color: var(--gold); }
+
+.chat-msg { cursor: pointer; position: relative; transition: background .3s; }
+.chat-msg.flash { background: #ffe7a6 !important; }
+.chat-quote { font-size: 12px; color: #6d5a3e; border-left: 3px solid var(--gold); background: rgba(0,0,0,.05); padding: 3px 7px; border-radius: 4px; margin: 2px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.rchip { border: 1px solid #dccaa6; background: #fffaf0; border-radius: 12px; padding: 1px 7px; font-size: 13px; }
+.rchip.on { background: #f6dcb0; border-color: var(--gold); }
+.cm-menu { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #dccaa6; }
+.cm-menu button { background: none; border: none; font-size: 20px; padding: 2px 4px; border-radius: 8px; }
+.cm-menu button:hover { background: rgba(0,0,0,.06); }
+.cm-menu .cm-reply { font-size: 13px; font-weight: 700; color: #9a5a2a; margin-left: auto; }
+.chat-reply { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #ead9b8; font-size: 13px; }
+.chat-reply[hidden] { display: none; }
+.chat-reply .cr-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-reply .cr-x { background: none; border: none; font-size: 14px; }

@@ -110,6 +110,7 @@ function supabaseBackend() {
       const ch = sb.channel('game-' + id)
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + id }, (p) => cb(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new))
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new, true))
         .subscribe();
       return () => sb.removeChannel(ch);
     },
@@ -118,8 +119,15 @@ function supabaseBackend() {
       if (error) throw ruError(error);
       return (data || []).reverse();
     },
-    async sendMessage(gameId, name, body) {
-      const { data, error } = await sb.from('messages').insert({ game_id: gameId, name, body }).select().single();
+    async sendMessage(gameId, name, body, replyTo) {
+      const row = { game_id: gameId, name, body };
+      if (replyTo) row.reply_to = replyTo;
+      const { data, error } = await sb.from('messages').insert(row).select().single();
+      if (error) throw ruError(error);
+      return data;
+    },
+    async toggleReaction(id, emoji) {
+      const { data, error } = await sb.rpc('toggle_reaction', { p_id: id, p_emoji: emoji });
       if (error) throw ruError(error);
       return data;
     },
@@ -197,14 +205,26 @@ function demoBackend() {
       const games = load('games', {}); delete games[id]; save('games', games);
     },
     subscribe(id, cb, onMsg) {
-      const f = (g) => { if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg); return; } if (g.id === id) cb(g); };
+      const f = (g) => { if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg, !!g.upd); return; } if (g.id === id) cb(g); };
       listeners.add(f);
       return () => listeners.delete(f);
     },
     async listMessages(gameId) { return load('msgs', []).filter((m) => m.game_id === gameId).slice(-100); },
-    async sendMessage(gameId, name, body) {
+    async toggleReaction(id, emoji) {
       const all = load('msgs', []);
-      const m = { id: Date.now() + Math.random(), game_id: gameId, author: me().id, name, body, created_at: new Date().toISOString() };
+      const m = all.find((x) => x.id === id); if (!m) throw new Error('Сообщение не найдено');
+      m.reactions = m.reactions || {};
+      const arr = m.reactions[emoji] || [];
+      const uid = me().id;
+      m.reactions[emoji] = arr.includes(uid) ? arr.filter((x) => x !== uid) : [...arr, uid];
+      if (!m.reactions[emoji].length) delete m.reactions[emoji];
+      save('msgs', all);
+      bc.postMessage({ msg: m, upd: true }); listeners.forEach((f) => f({ msg: m, upd: true }));
+      return m;
+    },
+    async sendMessage(gameId, name, body, replyTo) {
+      const all = load('msgs', []);
+      const m = { id: Date.now() + Math.random(), game_id: gameId, author: me().id, name, body, reply_to: replyTo || null, reactions: {}, created_at: new Date().toISOString() };
       all.push(m); save('msgs', all);
       bc.postMessage({ msg: m }); listeners.forEach((f) => f({ msg: m }));
       return m;
