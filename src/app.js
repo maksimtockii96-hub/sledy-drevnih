@@ -30,6 +30,52 @@ let nudgeAt = 0;
 let nudgeRang = false;
 let justDrew = null;
 let unread = 0;
+let turnKey = null;     // чей ход и в каком раунде мы отслеживаем
+let turnSince = 0;      // когда (по нашим часам) начался текущий ход
+let tickTimer = null;
+let tickHi = false;
+
+const TICK_AFTER = 40;  // секунд до начала тиканья
+
+function fmtClock(sec) { return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
+
+function syncTurnClock() {
+  const st = game && game.state;
+  if (!st || st.phase !== 'play' || !game.guest) { turnKey = null; return; }
+  const key = game.id + ':' + st.round + ':' + st.matchNo + ':' + st.turn + ':' + (st.turnAt || 0);
+  if (key !== turnKey) {
+    const fromState = st.turnAt ? Math.min(Date.now(), st.turnAt) : Date.now();
+    // при открытии партии берём время из состояния, при живой смене хода — свои часы
+    turnSince = turnKey === null ? fromState : Date.now();
+    turnKey = key;
+  }
+}
+
+function elapsedSec() { return Math.max(0, Math.floor((Date.now() - turnSince) / 1000)); }
+
+// Обновляем только текст таймера, не перерисовывая стол
+setInterval(() => {
+  const el = document.querySelector('.turn-timer');
+  if (!el || turnKey === null) return;
+  const e = elapsedSec();
+  el.textContent = '⏱ ' + fmtClock(e);
+  el.classList.toggle('late', e >= TICK_AFTER);
+}, 500);
+
+function scheduleTick() {
+  clearTimeout(tickTimer);
+  const st = game && game.state;
+  const mine = st && st.phase === 'play' && st.turn === seat && turnKey !== null;
+  const e = (Date.now() - turnSince) / 1000;
+  if (!mine) { tickTimer = setTimeout(scheduleTick, 1000); return; }
+  if (e < TICK_AFTER) { tickTimer = setTimeout(scheduleTick, Math.min(1000, (TICK_AFTER - e) * 1000 + 20)); return; }
+  tickHi = !tickHi;
+  sfx.tick(tickHi);
+  // с каждой секундой после 40 тиканье немного ускоряется: от 1 раза в секунду до 4
+  const interval = Math.max(250, 1000 - (e - TICK_AFTER) * 20);
+  tickTimer = setTimeout(scheduleTick, interval);
+}
+scheduleTick();
 
 function onMessage(m) {
   if (!game || m.game_id !== game.id) return;
@@ -285,7 +331,7 @@ function seatOf(g) { return g.host === user.id ? 0 : 1; }
 function stopGame() {
   if (unsub) { unsub(); unsub = null; }
   clearInterval(pollTimer); pollTimer = null;
-  game = null; selected = null; unread = 0;
+  game = null; selected = null; unread = 0; turnKey = null;
   chat.hide(); chat.reset();
   document.title = 'Следы древних';
 }
@@ -321,6 +367,7 @@ function setGame(row) {
   game = row;
   seat = seatOf(row);
   if (prevRow) react(prevRow.state, row.state, prevRow.guest, row.guest);
+  syncTurnClock();
   if (changed && !busy) selected = null;
   // Хост запускает матч, когда пришёл соперник
   if (row.guest && row.state.phase === 'lobby' && seat === 0) {
@@ -340,6 +387,7 @@ async function commit(newState) {
   // оптимистично
   game = { ...game, state: newState };
   react(prev.state, newState, prev.guest, prev.guest);
+  syncTurnClock();
   render();
   try {
     const row = await api.saveState(prev.id, newState, prev.version);
@@ -490,14 +538,18 @@ function renderGame() {
         h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?')),
     ),
     h('div', { class: 'player-bar opp' + (!myTurn && st.phase === 'play' ? ' turn' : '') },
-      h('span', { class: 'pname' }, oppName), h('span', { class: 'ptotal' }, `матч ${st.totals[1 - seat]}`), roundLive(oppScore.total)),
+      h('span', { class: 'pname' }, oppName),
+      !myTurn && st.phase === 'play' ? h('span', { class: 'turn-timer' + (elapsedSec() >= TICK_AFTER ? ' late' : '') }, '⏱ ' + fmtClock(elapsedSec())) : null,
+      h('span', { class: 'ptotal' }, `матч ${st.totals[1 - seat]}`), roundLive(oppScore.total)),
     h('div', { class: 'table' },
       expRow(1 - seat, false),
       board,
       expRow(seat, true),
     ),
     h('div', { class: 'player-bar me' + (myTurn ? ' turn' : '') },
-      h('span', { class: 'pname' }, myName + ' (вы)'), h('span', { class: 'ptotal' }, `матч ${st.totals[seat]}`), roundLive(myScore.total)),
+      h('span', { class: 'pname' }, myName + ' (вы)'),
+      myTurn ? h('span', { class: 'turn-timer' + (elapsedSec() >= TICK_AFTER ? ' late' : '') }, '⏱ ' + fmtClock(elapsedSec())) : null,
+      h('span', { class: 'ptotal' }, `матч ${st.totals[seat]}`), roundLive(myScore.total)),
     h('div', { class: 'turn-bar' }, deck,
       actions || h('div', { class: 'hint-bar' + (myTurn ? ' mine' : '') }, hint, lastLine ? h('div', { class: 'last' }, lastLine) : null)),
     hand,

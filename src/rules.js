@@ -56,6 +56,7 @@ export function newRound(state, rnd = Math.random) {
     discard: empty(),
     turn: starterFor(state),
     starter: starterFor(state),
+    turnAt: Date.now(),
     step: 'play',
     justDiscarded: null,
     last: null,
@@ -142,6 +143,7 @@ export function applyAction(state, seat, action) {
     s.justDiscarded = null;
     s.step = 'play';
     s.turn = 1 - seat;
+    s.turnAt = Date.now();
     if (!s.deck.length) return finishRound(s);
     return s;
   }

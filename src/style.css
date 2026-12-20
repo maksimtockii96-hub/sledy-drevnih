@@ -228,3 +228,7 @@ body.in-game { overflow: hidden; }
 .chat-form { display: flex; gap: 6px; padding: 8px; border-top: 1px solid #dccaa6; }
 .chat-form input { flex: 1; padding: 10px; font-size: 16px; }
 .chat-form .btn { padding: 8px 14px; }
+
+.turn-timer { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; color: #e8dcc4; background: rgba(0,0,0,.3); border-radius: 8px; padding: 2px 7px; }
+.turn-timer.late { color: #2b1a0c; background: var(--gold); animation: pulse-t 1s ease-in-out infinite; }
+@keyframes pulse-t { 50% { opacity: .7; } }
