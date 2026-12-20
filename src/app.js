@@ -1,0 +1,546 @@
+import {
+  ROUTES, ROUNDS, EXP_COST, BONUS_LEN, BONUS, cardRoute, cardValue, isWager,
+  canPlayToExp, scoreColumn, scorePlayer, applyAction, newMatch, nextRound,
+} from './rules.js';
+import { createBackend } from './net.js';
+import { injectCardArt } from './art.js';
+
+injectCardArt(ROUTES);
+
+const api = createBackend();
+const $app = document.getElementById('app');
+
+let user = null;
+let game = null;          // строка из таблицы games
+let seat = 0;
+let selected = null;
+let busy = false;
+let unsub = null;
+let pollTimer = null;
+let flash = '';
+let flashTimer = null;
+let recovery = false;
+let modal = null;         // 'rules' | null
+let dismissedEnd = null;
+
+// ---------- DOM helper ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const mount = (...nodes) => { document.body.classList.toggle('in-game', !!(nodes[0] && nodes[0].classList && nodes[0].classList.contains('game'))); $app.replaceChildren(...nodes); };
+
+function toast(msg) {
+  flash = msg;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flash = ''; render(); }, 3500);
+  render();
+}
+
+// ---------- Карты ----------
+function cardEl(id, opts = {}) {
+  const ri = cardRoute(id);
+  const r = ROUTES[ri];
+  const w = isWager(id);
+  const cls = ['card', 'r-' + ri, opts.size || '', w ? 'wager' : '', opts.selected ? 'selected' : '', opts.fresh ? 'fresh' : '', opts.flip ? 'flip' : '', opts.cls || ''].join(' ');
+  return h('div', { class: cls, style: opts.style, onclick: opts.onclick, 'data-card': id, title: `${r.name}: ${w ? 'пари' : cardValue(id)}` },
+    h('div', { class: 'art art-' + ri }),
+    w ? h('div', { class: 'medal' }, '✦') : null,
+    h('span', { class: 'cv' }, w ? '✦' : String(cardValue(id))),
+    opts.size === 'big' ? h('span', { class: 'cv2' }, w ? 'ПАРИ' : String(cardValue(id))) : null,
+  );
+}
+
+function fmtScore(n) { return n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0'; }
+function formula(sc) {
+  if (!sc.started) return '—';
+  let s = `(${sc.sum}−${EXP_COST})`;
+  if (sc.mult > 1) s += `×${sc.mult}`;
+  if (sc.bonus) s += `+${sc.bonus}`;
+  return s + ' = ' + fmtScore(sc.total);
+}
+
+// ---------- Экраны входа ----------
+function renderAuth(mode = 'login', note = '') {
+  let email = localStorage.getItem('lastEmail') || '';
+  const err = h('div', { class: 'err' });
+  const info = h('div', { class: 'info' }, note);
+  const emailIn = h('input', { type: 'email', placeholder: 'Почта', autocomplete: 'email', value: email, required: true });
+  const passIn = h('input', { type: 'password', placeholder: mode === 'register' ? 'Пароль (от 6 символов)' : 'Пароль', autocomplete: mode === 'register' ? 'new-password' : 'current-password', required: true, minlength: 6 });
+  const nameIn = h('input', { type: 'text', placeholder: 'Имя в игре', maxlength: 20, required: true, autocomplete: 'nickname' });
+  const btn = h('button', { class: 'btn primary', type: 'submit' }, mode === 'register' ? 'Зарегистрироваться' : mode === 'reset' ? 'Прислать ссылку' : 'Войти');
+
+  const form = h('form', {
+    class: 'auth-form',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = ''; btn.disabled = true;
+      const em = emailIn.value.trim();
+      localStorage.setItem('lastEmail', em);
+      try {
+        if (mode === 'register') {
+          const r = await api.signUp(em, passIn.value, nameIn.value.trim());
+          if (r.demoAutoLogin) { await api.signIn(em, passIn.value); return; }
+          if (r.needConfirm) {
+            renderConfirmSent(em);
+            return;
+          }
+        } else if (mode === 'reset') {
+          await api.resetPassword(em);
+          renderAuth('login', 'Если такая почта зарегистрирована, на неё пришла ссылка для смены пароля.');
+          return;
+        } else {
+          await api.signIn(em, passIn.value);
+        }
+      } catch (ex) { err.textContent = ex.message; }
+      btn.disabled = false;
+    },
+  },
+  mode === 'register' ? nameIn : null,
+  emailIn,
+  mode !== 'reset' ? passIn : null,
+  btn, err);
+
+  const tabs = h('div', { class: 'tabs' },
+    h('button', { class: 'tab' + (mode === 'login' ? ' on' : ''), onclick: () => renderAuth('login') }, 'Вход'),
+    h('button', { class: 'tab' + (mode === 'register' ? ' on' : ''), onclick: () => renderAuth('register') }, 'Регистрация'),
+  );
+  mount(h('div', { class: 'screen center' },
+    logo(),
+    h('div', { class: 'panel' }, tabs, info, form,
+      mode === 'login' ? h('button', { class: 'link', onclick: () => renderAuth('reset') }, 'Забыли пароль?') : null,
+      api.kind === 'demo' ? h('div', { class: 'hint small' }, 'Демо-режим: данные хранятся только в этом браузере.') : null,
+    ),
+    h('button', { class: 'link', onclick: () => { modal = 'rules'; render(); } }, 'Правила игры'),
+    modal === 'rules' ? rulesModal() : null,
+  ));
+}
+
+function renderConfirmSent(email) {
+  const msg = h('div', { class: 'info' });
+  mount(h('div', { class: 'screen center' }, logo(), h('div', { class: 'panel' },
+    h('h2', null, 'Проверьте почту'),
+    h('p', null, 'Мы отправили письмо на ', h('b', null, email), '. Откройте ссылку из письма, чтобы подтвердить почту. После этого вы войдёте автоматически, либо войдите здесь по паролю.'),
+    h('p', { class: 'small' }, 'Письма нет? Загляните в «Спам». Письмо приходит от Supabase.'),
+    msg,
+    h('button', { class: 'btn', onclick: async (e) => {
+      e.target.disabled = true;
+      try { await api.resend(email); msg.textContent = 'Письмо отправлено ещё раз.'; } catch (ex) { msg.textContent = ex.message; }
+      setTimeout(() => { e.target.disabled = false; }, 30000);
+    } }, 'Отправить ещё раз'),
+    h('button', { class: 'btn primary', onclick: () => renderAuth('login') }, 'Ко входу'),
+  )));
+}
+
+function renderNewPassword() {
+  const pass = h('input', { type: 'password', placeholder: 'Новый пароль (от 6 символов)', minlength: 6, required: true, autocomplete: 'new-password' });
+  const err = h('div', { class: 'err' });
+  mount(h('div', { class: 'screen center' }, logo(), h('div', { class: 'panel' },
+    h('h2', null, 'Новый пароль'),
+    h('form', { class: 'auth-form', onsubmit: async (e) => {
+      e.preventDefault();
+      try { await api.updatePassword(pass.value); recovery = false; toast('Пароль изменён'); route(); } catch (ex) { err.textContent = ex.message; }
+    } }, pass, h('button', { class: 'btn primary' }, 'Сохранить'), err),
+  )));
+}
+
+function logo() {
+  return h('div', { class: 'logo' },
+    h('div', { class: 'logo-mark' }, '🧭'),
+    h('h1', null, 'Следы древних'),
+    h('div', { class: 'tagline' }, 'карточная игра об экспедициях на двоих'),
+  );
+}
+
+// ---------- Главная ----------
+async function renderHome() {
+  stopGame();
+  const list = h('div', { class: 'games' }, h('div', { class: 'hint' }, 'Загрузка…'));
+  const codeIn = h('input', { type: 'text', placeholder: 'Код комнаты', maxlength: 6, autocapitalize: 'characters', class: 'code-in' });
+  const err = h('div', { class: 'err' });
+
+  mount(h('div', { class: 'screen' },
+    h('header', { class: 'topbar' },
+      h('div', { class: 'brand' }, '🧭 Следы древних'),
+      h('div', { class: 'who' }, user.name, ' ', h('button', { class: 'link', onclick: () => api.signOut() }, 'Выйти')),
+    ),
+    h('div', { class: 'panel' },
+      h('button', { class: 'btn primary big', onclick: createGame }, 'Создать игру'),
+      h('form', { class: 'join-row', onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        if (!codeIn.value.trim()) return;
+        try { const g = await api.joinGame(codeIn.value, user.name); location.hash = '#/game/' + g.id; } catch (ex) { err.textContent = ex.message; }
+      } }, codeIn, h('button', { class: 'btn' }, 'Войти по коду')),
+      err,
+    ),
+    h('h3', null, 'Мои партии'),
+    list,
+    h('button', { class: 'link', onclick: () => { modal = 'rules'; render(); } }, 'Правила игры'),
+    flash ? h('div', { class: 'toast' }, flash) : null,
+    modal === 'rules' ? rulesModal() : null,
+  ));
+
+  try {
+    const games = await api.listGames();
+    list.replaceChildren(...(games.length ? games.map(gameItem) : [h('div', { class: 'hint' }, 'Пока нет партий. Создайте игру и отправьте другу ссылку.')]));
+  } catch (ex) { list.replaceChildren(h('div', { class: 'err' }, ex.message)); }
+}
+
+function gameItem(g) {
+  const s = seatOf(g);
+  const opp = s === 0 ? g.guest_name : g.host_name;
+  const st = g.state;
+  let status = '';
+  let cls = '';
+  if (!g.guest) status = `Ждём соперника · код ${g.code}`;
+  else if (st.phase === 'play') { status = st.turn === s ? 'Ваш ход' : 'Ход соперника'; cls = st.turn === s ? 'mine' : ''; }
+  else if (st.phase === 'roundEnd') status = `Раунд ${st.round} окончен`;
+  else if (st.phase === 'matchEnd') status = 'Матч окончен';
+  else status = 'Начинаем…';
+  const score = st.totals ? `${st.totals[s]} : ${st.totals[1 - s]}` : '';
+  let armed = false;
+  const del = h('button', { class: 'del', title: 'Удалить партию', onclick: async (e) => {
+    e.stopPropagation();
+    if (!armed) { armed = true; del.textContent = 'Удалить?'; del.classList.add('armed'); setTimeout(() => { armed = false; del.textContent = '✕'; del.classList.remove('armed'); }, 3000); return; }
+    try { await api.deleteGame(g.id); renderHome(); } catch (ex) { toast(ex.message); }
+  } }, '✕');
+  return h('div', { class: 'game-item ' + cls, onclick: () => { location.hash = '#/game/' + g.id; } },
+    h('div', { class: 'gi-main' },
+      h('div', { class: 'gi-opp' }, opp ? 'против ' + opp : 'Новая комната'),
+      h('div', { class: 'gi-status' }, status),
+    ),
+    h('div', { class: 'gi-score' }, score),
+    del,
+  );
+}
+
+async function createGame() {
+  try {
+    const g = await api.createGame(user.name, { phase: 'lobby' });
+    location.hash = '#/game/' + g.id;
+  } catch (ex) { toast(ex.message); }
+}
+
+// ---------- Игра ----------
+function seatOf(g) { return g.host === user.id ? 0 : 1; }
+
+function stopGame() {
+  if (unsub) { unsub(); unsub = null; }
+  clearInterval(pollTimer); pollTimer = null;
+  game = null; selected = null;
+  document.title = 'Следы древних';
+}
+
+async function openGame(id) {
+  if (game && game.id === id) { render(); return; }
+  stopGame();
+  mount(h('div', { class: 'screen center' }, h('div', { class: 'hint' }, 'Загрузка партии…')));
+  try {
+    const g = await api.getGame(id);
+    if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
+    setGame(g);
+    unsub = api.subscribe(id, (row) => setGame(row));
+    pollTimer = setInterval(refresh, 8000);
+  } catch (ex) { toast(ex.message); location.hash = '#/'; }
+}
+
+async function refresh() {
+  if (!game || busy) return;
+  try { const g = await api.getGame(game.id); if (g) setGame(g); } catch { /* тихо */ }
+}
+
+function setGame(row) {
+  if (!row) return;
+  if (game && row.id === game.id && row.version < game.version) return;
+  const prevTurn = game && game.state && game.state.turn;
+  const changed = !game || row.version !== game.version || row.guest !== game.guest;
+  game = row;
+  seat = seatOf(row);
+  if (changed && !busy) selected = null;
+  // Хост запускает матч, когда пришёл соперник
+  if (row.guest && row.state.phase === 'lobby' && seat === 0) {
+    commit(newMatch(null));
+  }
+  const st = row.state;
+  const myTurn = st.phase === 'play' && st.turn === seat;
+  document.title = (myTurn ? '● Ваш ход · ' : '') + 'Следы древних';
+  if (myTurn && prevTurn !== undefined && prevTurn !== seat && navigator.vibrate) { try { navigator.vibrate(60); } catch {} }
+  render();
+}
+
+async function commit(newState) {
+  if (busy) return;
+  busy = true;
+  const prev = game;
+  // оптимистично
+  game = { ...game, state: newState };
+  render();
+  try {
+    const row = await api.saveState(prev.id, newState, prev.version);
+    busy = false;
+    setGame(row);
+  } catch (ex) {
+    busy = false;
+    game = prev;
+    if (ex.conflict) { toast('Состояние обновилось, обновляю…'); await refresh(); }
+    else { toast(ex.message); render(); }
+  }
+}
+
+function act(action) {
+  try {
+    const ns = applyAction(game.state, seat, action);
+    selected = null;
+    commit(ns);
+  } catch (ex) { toast(ex.message); }
+}
+
+function renderGame() {
+  const g = game;
+  const st = g.state;
+  const oppName = (seat === 0 ? g.guest_name : g.host_name) || 'Соперник';
+  const myName = (seat === 0 ? g.host_name : g.guest_name) || user.name;
+
+  const back = h('button', { class: 'icon-btn', onclick: () => { location.hash = '#/'; }, title: 'К списку партий' }, '←');
+
+  if (!g.guest || st.phase === 'lobby') {
+    const link = location.href.split('#')[0] + '#/join/' + g.code;
+    return mount(h('div', { class: 'screen' },
+      h('header', { class: 'topbar' }, back, h('div', { class: 'brand' }, 'Комната')),
+      h('div', { class: 'panel center-text' },
+        h('div', { class: 'small' }, 'Код комнаты'),
+        h('div', { class: 'big-code' }, g.code),
+        h('p', null, g.guest ? 'Соперник подключился, начинаем…' : 'Отправьте другу ссылку или код. Игра начнётся, как только он войдёт.'),
+        h('div', { class: 'link-box' }, link),
+        h('button', { class: 'btn primary', onclick: () => share(link) }, navigator.share ? 'Поделиться ссылкой' : 'Скопировать ссылку'),
+      ),
+      flash ? h('div', { class: 'toast' }, flash) : null,
+    ));
+  }
+
+  const myTurn = st.phase === 'play' && st.turn === seat;
+  const myScore = scorePlayer(st.exp[seat]);
+  const oppScore = scorePlayer(st.exp[1 - seat]);
+  const fresh = st.last && st.last.seat !== seat ? st.last.card : null;
+
+  // Подсказка
+  let hint = '';
+  if (st.phase === 'play') {
+    if (!myTurn) hint = busy ? 'Сохраняю ход…' : `Ход: ${oppName}…`;
+    else if (st.step === 'play') hint = selected === null ? 'Ваш ход: выберите карту в руке' : 'Выложите карту в экспедицию или сбросьте её';
+    else hint = 'Возьмите карту: из колоды или с верха любой стопки сброса';
+  }
+  let lastLine = '';
+  if (st.last && st.last.seat !== seat && st.phase === 'play') {
+    const c = st.last.card;
+    const r = ROUTES[cardRoute(c)];
+    const what = `${isWager(c) ? 'пари' : cardValue(c)} ${r.icon}`;
+    const from = st.last.drawFrom === undefined ? '' : st.last.drawFrom === 'deck' ? ', взял из колоды' : `, взял из сброса ${ROUTES[st.last.drawFrom].icon}`;
+    lastLine = `${oppName} ${st.last.type === 'play' ? 'выложил' : 'сбросил'} ${what}${from}`;
+  }
+
+  // Экспедиции
+  const expRow = (s, mine) => h('div', { class: 'exp-row ' + (mine ? 'mine' : 'opp') },
+    ROUTES.map((r, i) => {
+      const col = st.exp[s][i];
+      const sc = scoreColumn(col);
+      const target = mine && myTurn && st.step === 'play' && selected !== null && cardRoute(selected) === i && canPlayToExp(col, selected);
+      const n = Math.max(col.length - 1, 1);
+      const label = h('div', { class: 'col-label ' + (sc.total > 0 ? 'pos' : sc.total < 0 ? 'neg' : ''), title: formula(sc) },
+        sc.started ? fmtScore(sc.total) + (sc.mult > 1 ? ` ×${sc.mult}` : '') : r.icon);
+      const stack = h('div', { class: 'stack' },
+        col.length
+          ? col.map((c, k) => cardEl(c, { size: 'col', fresh: c === fresh, flip: !mine, style: `--i:${k};--n:${n}` }))
+          : h('div', { class: 'slot' }));
+      return h('div', {
+        class: 'exp-col r-' + i + (target ? ' target' : ''),
+        onclick: target ? () => act({ type: 'play', card: selected }) : null,
+      }, mine ? [label, stack] : [stack, label]);
+    }));
+
+  // Сброс и колода
+  const canDraw = myTurn && st.step === 'draw';
+  const board = h('div', { class: 'board' },
+    ROUTES.map((r, i) => {
+      const pile = st.discard[i];
+      const top = pile[pile.length - 1];
+      const drawTarget = canDraw && pile.length && st.justDiscarded !== i;
+      const discTarget = myTurn && st.step === 'play' && selected !== null && cardRoute(selected) === i;
+      return h('div', {
+        class: 'pile r-' + i + (drawTarget || discTarget ? ' target' : ''),
+        onclick: drawTarget ? () => act({ type: 'draw', from: i }) : discTarget ? () => act({ type: 'discard', card: selected }) : null,
+        title: `Сброс: ${r.name}`,
+      },
+      top !== undefined ? cardEl(top, { size: 'mid', fresh: top === fresh }) : h('div', { class: 'slot mid r-' + i }, r.icon),
+      pile.length > 1 ? h('div', { class: 'pile-count' }, pile.length) : null,
+      );
+    }),
+    h('div', { class: 'deck' + (canDraw ? ' target' : ''), onclick: canDraw ? () => act({ type: 'draw', from: 'deck' }) : null, title: 'Колода' },
+      h('div', { class: 'deck-back' }, h('span', null, '✦')),
+      h('div', { class: 'deck-count' }, st.deck.length),
+    ),
+  );
+
+  // Рука
+  const hand = h('div', { class: 'hand' + (myTurn && st.step === 'play' ? ' active' : '') },
+    st.hands[seat].map((c) => cardEl(c, {
+      size: 'big', selected: c === selected,
+      onclick: myTurn && st.step === 'play' && !busy ? () => { selected = selected === c ? null : c; render(); } : null,
+    })));
+
+  // Кнопки действия
+  let actions = null;
+  if (myTurn && st.step === 'play' && selected !== null) {
+    const r = cardRoute(selected);
+    const col = st.exp[seat][r];
+    const ok = canPlayToExp(col, selected);
+    const before = scoreColumn(col).total;
+    const after = scoreColumn([...col, selected]).total;
+    actions = h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', disabled: !ok, onclick: () => act({ type: 'play', card: selected }) },
+        ok ? `Выложить: ${col.length ? fmtScore(before) : '0'} → ${fmtScore(after)}` : (isWager(selected) ? 'Пари уже нельзя' : 'Нужна карта больше')),
+      h('button', { class: 'btn', onclick: () => act({ type: 'discard', card: selected }) }, 'Сбросить'),
+    );
+  }
+
+  const roundLive = (n) => h('span', { class: 'live ' + (n > 0 ? 'pos' : n < 0 ? 'neg' : '') }, fmtScore(n));
+
+  mount(h('div', { class: 'screen game' },
+    h('header', { class: 'topbar game-top' },
+      back,
+      h('div', { class: 'round' }, `Раунд ${st.round}/${ROUNDS}`),
+      h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?'),
+    ),
+    h('div', { class: 'player-bar opp' + (!myTurn && st.phase === 'play' ? ' turn' : '') },
+      h('span', { class: 'pname' }, oppName), h('span', { class: 'ptotal' }, `матч ${st.totals[1 - seat]}`), roundLive(oppScore.total)),
+    h('div', { class: 'table' },
+      expRow(1 - seat, false),
+      board,
+      expRow(seat, true),
+    ),
+    h('div', { class: 'player-bar me' + (myTurn ? ' turn' : '') },
+      h('span', { class: 'pname' }, myName + ' (вы)'), h('span', { class: 'ptotal' }, `матч ${st.totals[seat]}`), roundLive(myScore.total)),
+    actions || h('div', { class: 'hint-bar' + (myTurn ? ' mine' : '') }, hint, lastLine ? h('div', { class: 'last' }, lastLine) : null),
+    hand,
+    flash ? h('div', { class: 'toast' }, flash) : null,
+    (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
+    (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
+      ? h('button', { class: 'btn primary float', onclick: () => { dismissedEnd = null; render(); } }, 'Итоги раунда') : null,
+    modal === 'rules' ? rulesModal() : null,
+  ));
+}
+
+function endModal(st, myName, oppName) {
+  const me = scorePlayer(st.exp[seat]);
+  const op = scorePlayer(st.exp[1 - seat]);
+  const rows = ROUTES.map((r, i) => h('tr', null,
+    h('td', { style: `color:${r.key === 'peaks' ? '#6d7f8e' : r.color}` }, r.icon + ' ' + r.name),
+    h('td', { class: 'f' }, formula(me.cols[i])),
+    h('td', { class: 'f' }, formula(op.cols[i])),
+  ));
+  const isEnd = st.phase === 'matchEnd';
+  const t = st.totals;
+  let verdict = '';
+  if (isEnd) verdict = t[seat] > t[1 - seat] ? '🏆 Вы победили!' : t[seat] < t[1 - seat] ? `Победил ${oppName}` : 'Ничья!';
+  const history = (st.roundScores || []).map((rs, i) => h('tr', null, h('td', null, `Раунд ${i + 1}`), h('td', null, fmtScore(rs[seat])), h('td', null, fmtScore(rs[1 - seat]))));
+  return h('div', { class: 'modal-bg' }, h('div', { class: 'modal' },
+    h('h2', null, isEnd ? 'Матч окончен' : `Раунд ${st.round} окончен`),
+    verdict ? h('div', { class: 'verdict' }, verdict) : null,
+    h('table', { class: 'score-table' },
+      h('thead', null, h('tr', null, h('th', null, ''), h('th', null, myName), h('th', null, oppName))),
+      h('tbody', null, rows,
+        h('tr', { class: 'sum' }, h('td', null, 'Итог раунда'), h('td', null, fmtScore(me.total)), h('td', null, fmtScore(op.total))),
+      )),
+    h('table', { class: 'score-table hist' },
+      h('tbody', null, history,
+        h('tr', { class: 'sum' }, h('td', null, 'Всего'), h('td', null, String(t[seat])), h('td', null, String(t[1 - seat]))))),
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: () => { dismissedEnd = game.version; render(); } }, 'Посмотреть стол'),
+      isEnd
+        ? h('button', { class: 'btn primary', onclick: () => commit(newMatch(st)) }, 'Новый матч')
+        : h('button', { class: 'btn primary', onclick: () => commit(nextRound(st)) }, 'Следующий раунд'),
+    ),
+  ));
+}
+
+function rulesModal() {
+  const close = () => { modal = null; render(); };
+  return h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'modal rules' },
+    h('h2', null, 'Правила'),
+    h('p', null, 'В колоде 60 карт пяти экспедиций: ', ROUTES.map((r) => r.icon + ' ' + r.name).join(', '), '. В каждой экспедиции карты 2–10 и три карты пари ✦.'),
+    h('p', null, 'У каждого 8 карт. Ход состоит из двух шагов:'),
+    h('ol', null,
+      h('li', null, 'Выложите карту в свою экспедицию её цвета или сбросьте её в стопку сброса этого цвета. В экспедиции карты идут строго по возрастанию (не обязательно подряд). Пари ✦ можно класть только до первой числовой карты.'),
+      h('li', null, 'Возьмите карту из колоды или верхнюю карту любой стопки сброса. Карту, которую вы только что сбросили, сразу забрать нельзя.'),
+    ),
+    h('p', null, 'Раунд заканчивается, когда взята последняя карта колоды.'),
+    h('h3', null, 'Подсчёт очков'),
+    h('p', null, `Каждая начатая экспедиция стоит −${EXP_COST}. Сумма карт минус ${EXP_COST}, затем умножается на (1 + число пари): одно пари ×2, два ×3, три ×4. Если в экспедиции ${BONUS_LEN} или больше карт, добавляется +${BONUS} (бонус не умножается). Неначатые экспедиции дают 0.`),
+    h('p', null, `Матч состоит из ${ROUNDS} раундов, очки суммируются. Игра считает очки сама: число под каждой экспедицией показывает, сколько она даст прямо сейчас.`),
+    h('button', { class: 'btn primary', onclick: close }, 'Понятно'),
+  ));
+}
+
+async function share(link) {
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Следы древних', text: 'Сыграем в «Следы древних»?', url: link }); return; }
+  } catch { return; }
+  try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована'); } catch { toast('Скопируйте ссылку вручную'); }
+}
+
+// ---------- Маршрутизация ----------
+function render() {
+  if (recovery) return renderNewPassword();
+  if (!user) return renderAuth();
+  if (game && location.hash.startsWith('#/game/')) return renderGame();
+  if (location.hash === '' || location.hash === '#/' || location.hash === '#') return renderHome();
+}
+
+async function route() {
+  if (recovery) return renderNewPassword();
+  if (!user) { stopGame(); return renderAuth(); }
+  const hash = location.hash;
+  let m;
+  if ((m = hash.match(/^#\/join\/([A-Za-z0-9]+)/))) {
+    try { const g = await api.joinGame(m[1], user.name); location.replace('#/game/' + g.id); }
+    catch (ex) { toast(ex.message); location.replace('#/'); }
+    return;
+  }
+  if ((m = hash.match(/^#\/game\/([\w-]+)/))) return openGame(m[1]);
+  if (hash.includes('access_token') || hash.includes('error')) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  renderHome();
+}
+
+window.addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+api.onAuth((event, u) => {
+  if (event === 'PASSWORD_RECOVERY') { recovery = true; user = u; return renderNewPassword(); }
+  const was = user && user.id;
+  user = u;
+  if ((u && u.id) !== was) route();
+});
+
+(async () => {
+  user = await api.getUser();
+  route();
+})();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

@@ -1,0 +1,21 @@
+{
+  "name": "sledy",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "node build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0"
+  }
+}
