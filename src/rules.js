@@ -97,7 +97,7 @@ export function applyAction(state, seat, action) {
     if (action.type === 'play') {
       if (!canPlayToExp(s.exp[seat][r], action.card)) {
         throw new Error(isWager(action.card)
-          ? 'Пари можно ставить только до первой числовой карты'
+          ? 'Рукопожатие можно класть только до первой числовой карты'
           : 'Карты выкладываются только по возрастанию');
       }
       s.exp[seat][r].push(action.card);

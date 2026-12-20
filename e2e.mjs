@@ -42,7 +42,7 @@ async function turn(p) {
       if (!btns[0].disabled && Math.random() < .7) btns[0].click(); else btns[1].click();
       await sl(250);
     }
-    const t = [...document.querySelectorAll('.board .target')];
+    const t = [...document.querySelectorAll('.board .target, .deck.target')];
     if (!t.length) return 'notarget';
     (Math.random() < .7 ? t[t.length - 1] : t[0]).click();
     await sl(250);

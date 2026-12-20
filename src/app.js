@@ -55,11 +55,11 @@ function cardEl(id, opts = {}) {
   const r = ROUTES[ri];
   const w = isWager(id);
   const cls = ['card', 'r-' + ri, opts.size || '', w ? 'wager' : '', opts.selected ? 'selected' : '', opts.fresh ? 'fresh' : '', opts.flip ? 'flip' : '', opts.cls || ''].join(' ');
-  return h('div', { class: cls, style: opts.style, onclick: opts.onclick, 'data-card': id, title: `${r.name}: ${w ? 'пари' : cardValue(id)}` },
+  return h('div', { class: cls, style: opts.style, onclick: opts.onclick, 'data-card': id, title: `${r.name}: ${w ? 'рукопожатие' : cardValue(id)}` },
     h('div', { class: 'art art-' + ri }),
-    w ? h('div', { class: 'medal' }, '✦') : null,
-    h('span', { class: 'cv' }, w ? '✦' : String(cardValue(id))),
-    opts.size === 'big' ? h('span', { class: 'cv2' }, w ? 'ПАРИ' : String(cardValue(id))) : null,
+    w ? h('div', { class: 'medal' }, '🤝') : null,
+    h('span', { class: 'cv' }, w ? '🤝' : String(cardValue(id))),
+    opts.size === 'big' ? h('span', { class: 'cv2' }, w ? '×' : String(cardValue(id))) : null,
   );
 }
 
@@ -347,7 +347,7 @@ function renderGame() {
   if (st.last && st.last.seat !== seat && st.phase === 'play') {
     const c = st.last.card;
     const r = ROUTES[cardRoute(c)];
-    const what = `${isWager(c) ? 'пари' : cardValue(c)} ${r.icon}`;
+    const what = `${isWager(c) ? 'рукопожатие 🤝' : cardValue(c)} ${r.icon}`;
     const from = st.last.drawFrom === undefined ? '' : st.last.drawFrom === 'deck' ? ', взял из колоды' : `, взял из сброса ${ROUTES[st.last.drawFrom].icon}`;
     lastLine = `${oppName} ${st.last.type === 'play' ? 'выложил' : 'сбросил'} ${what}${from}`;
   }
@@ -388,10 +388,10 @@ function renderGame() {
       pile.length > 1 ? h('div', { class: 'pile-count' }, pile.length) : null,
       );
     }),
-    h('div', { class: 'deck' + (canDraw ? ' target' : ''), onclick: canDraw ? () => act({ type: 'draw', from: 'deck' }) : null, title: 'Колода' },
-      h('div', { class: 'deck-back' }, h('span', null, '✦')),
-      h('div', { class: 'deck-count' }, st.deck.length),
-    ),
+  );
+  const deck = h('div', { class: 'deck' + (canDraw ? ' target' : ''), onclick: canDraw ? () => act({ type: 'draw', from: 'deck' }) : null, title: 'Колода' },
+    h('div', { class: 'deck-back' }, h('span', null, '🧭')),
+    h('div', { class: 'deck-count' }, st.deck.length),
   );
 
   // Рука
@@ -411,7 +411,7 @@ function renderGame() {
     const after = scoreColumn([...col, selected]).total;
     actions = h('div', { class: 'actions' },
       h('button', { class: 'btn primary', disabled: !ok, onclick: () => act({ type: 'play', card: selected }) },
-        ok ? `Выложить: ${col.length ? fmtScore(before) : '0'} → ${fmtScore(after)}` : (isWager(selected) ? 'Пари уже нельзя' : 'Нужна карта больше')),
+        ok ? `Выложить: ${col.length ? fmtScore(before) : '0'} → ${fmtScore(after)}` : (isWager(selected) ? 'Рукопожатие уже нельзя' : 'Нужна карта больше')),
       h('button', { class: 'btn', onclick: () => act({ type: 'discard', card: selected }) }, 'Сбросить'),
     );
   }
@@ -433,7 +433,8 @@ function renderGame() {
     ),
     h('div', { class: 'player-bar me' + (myTurn ? ' turn' : '') },
       h('span', { class: 'pname' }, myName + ' (вы)'), h('span', { class: 'ptotal' }, `матч ${st.totals[seat]}`), roundLive(myScore.total)),
-    actions || h('div', { class: 'hint-bar' + (myTurn ? ' mine' : '') }, hint, lastLine ? h('div', { class: 'last' }, lastLine) : null),
+    h('div', { class: 'turn-bar' }, deck,
+      actions || h('div', { class: 'hint-bar' + (myTurn ? ' mine' : '') }, hint, lastLine ? h('div', { class: 'last' }, lastLine) : null)),
     hand,
     flash ? h('div', { class: 'toast' }, flash) : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
@@ -480,15 +481,15 @@ function rulesModal() {
   const close = () => { modal = null; render(); };
   return h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'modal rules' },
     h('h2', null, 'Правила'),
-    h('p', null, 'В колоде 60 карт пяти экспедиций: ', ROUTES.map((r) => r.icon + ' ' + r.name).join(', '), '. В каждой экспедиции карты 2–10 и три карты пари ✦.'),
+    h('p', null, 'В колоде 60 карт пяти экспедиций: ', ROUTES.map((r) => r.icon + ' ' + r.name).join(', '), '. В каждой экспедиции карты 2–10 и три карты-рукопожатия 🤝 (ставка на экспедицию).'),
     h('p', null, 'У каждого 8 карт. Ход состоит из двух шагов:'),
     h('ol', null,
-      h('li', null, 'Выложите карту в свою экспедицию её цвета или сбросьте её в стопку сброса этого цвета. В экспедиции карты идут строго по возрастанию (не обязательно подряд). Пари ✦ можно класть только до первой числовой карты.'),
+      h('li', null, 'Выложите карту в свою экспедицию её цвета или сбросьте её в стопку сброса этого цвета. В экспедиции карты идут строго по возрастанию (не обязательно подряд). Рукопожатия 🤝 можно класть только до первой числовой карты.'),
       h('li', null, 'Возьмите карту из колоды или верхнюю карту любой стопки сброса. Карту, которую вы только что сбросили, сразу забрать нельзя.'),
     ),
     h('p', null, 'Раунд заканчивается, когда взята последняя карта колоды.'),
     h('h3', null, 'Подсчёт очков'),
-    h('p', null, `Каждая начатая экспедиция стоит −${EXP_COST}. Сумма карт минус ${EXP_COST}, затем умножается на (1 + число пари): одно пари ×2, два ×3, три ×4. Если в экспедиции ${BONUS_LEN} или больше карт, добавляется +${BONUS} (бонус не умножается). Неначатые экспедиции дают 0.`),
+    h('p', null, `Каждая начатая экспедиция стоит −${EXP_COST}. Сумма карт минус ${EXP_COST}, затем умножается: одно рукопожатие ×2, два ×3, три ×4. Если в экспедиции ${BONUS_LEN} или больше карт, добавляется +${BONUS} (бонус не умножается). Неначатые экспедиции дают 0.`),
     h('p', null, `Матч состоит из ${ROUNDS} раундов, очки суммируются. Игра считает очки сама: число под каждой экспедицией показывает, сколько она даст прямо сейчас.`),
     h('button', { class: 'btn primary', onclick: close }, 'Понятно'),
   ));
