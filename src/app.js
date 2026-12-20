@@ -694,6 +694,27 @@ api.onAuth((event, u) => {
   route();
 })();
 
+// Проверка новой версии сайта: показываем кнопку «Обновить», страницу сами не перезагружаем
+const BUILD = typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev';
+let updateShown = false;
+async function checkUpdate() {
+  if (BUILD === 'dev' || updateShown) return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const { v } = await r.json();
+    if (v && v !== BUILD) {
+      updateShown = true;
+      const b = document.createElement('button');
+      b.className = 'update-bar';
+      b.textContent = 'Вышло обновление игры: нажми, чтобы обновить';
+      b.addEventListener('click', () => location.reload());
+      document.body.append(b);
+    }
+  } catch { /* нет сети */ }
+}
+setInterval(checkUpdate, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

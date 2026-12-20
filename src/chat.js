@@ -136,8 +136,12 @@ function renderMsg(m) {
     }
     d.append(row);
   }
+  const more = document.createElement('button'); more.type = 'button'; more.className = 'cm-more'; more.title = 'Ответить или реакция'; more.textContent = '↩ 🙂';
+  more.addEventListener('click', (ev) => { ev.stopPropagation(); openMenu(m.id); });
+  d.append(more);
   if (!nodes.has(m.id)) {
     d.addEventListener('click', () => openMenu(m.id));
+    d.addEventListener('contextmenu', (ev) => { ev.preventDefault(); openMenu(m.id); });
     nodes.set(m.id, d);
   }
   if (menuFor === m.id) { menuFor = null; openMenu(m.id); }
