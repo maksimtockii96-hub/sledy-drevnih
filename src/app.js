@@ -5,6 +5,7 @@ import {
 import { createBackend } from './net.js';
 import { injectCardArt } from './art.js';
 import { sfx, isMuted, setMuted } from './sound.js';
+import { chat } from './chat.js';
 
 injectCardArt(ROUTES);
 
@@ -28,6 +29,24 @@ let nudgeKey = null;
 let nudgeAt = 0;
 let nudgeRang = false;
 let justDrew = null;
+let unread = 0;
+
+function onMessage(m) {
+  if (!game || m.game_id !== game.id) return;
+  const fresh = chat.add(m);
+  if (fresh && m.author !== user.id && !chat.open) { unread++; sfx.msg(); render(); }
+}
+chat.onHide = () => render();
+
+async function loadMessages(silent) {
+  if (!game || !api.listMessages) return;
+  try {
+    const ms = await api.listMessages(game.id);
+    ms.forEach((m) => { const f = chat.add(m); if (f && silent && m.author !== user.id && !chat.open) { unread++; sfx.msg(); } });
+    if (!ms.length) chat.setEmptyHint('Здесь можно переписываться во время игры.');
+    if (silent) render();
+  } catch (ex) { if (!silent) chat.setEmptyHint('Чат пока не подключён (нужно выполнить SQL для чата).'); }
+}
 
 // Звуки и баннер по изменению состояния партии
 function react(prev, next, prevGuest, nextGuest) {
@@ -266,7 +285,8 @@ function seatOf(g) { return g.host === user.id ? 0 : 1; }
 function stopGame() {
   if (unsub) { unsub(); unsub = null; }
   clearInterval(pollTimer); pollTimer = null;
-  game = null; selected = null;
+  game = null; selected = null; unread = 0;
+  chat.hide(); chat.reset();
   document.title = 'Следы древних';
 }
 
@@ -278,7 +298,10 @@ async function openGame(id) {
     const g = await api.getGame(id);
     if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
     setGame(g);
-    unsub = api.subscribe(id, (row) => setGame(row));
+    chat.init(user.id, (text) => api.sendMessage(g.id, user.name, text).then((m) => chat.add(m)));
+    chat.reset();
+    loadMessages(false);
+    unsub = api.subscribe(id, (row) => setGame(row), onMessage);
     pollTimer = setInterval(refresh, 8000);
   } catch (ex) { toast(ex.message); location.hash = '#/'; }
 }
@@ -286,6 +309,7 @@ async function openGame(id) {
 async function refresh() {
   if (!game || busy) return;
   try { const g = await api.getGame(game.id); if (g) setGame(g); } catch { /* тихо */ }
+  loadMessages(true);
 }
 
 function setGame(row) {
@@ -461,6 +485,7 @@ function renderGame() {
       back,
       h('div', { class: 'round' }, `Раунд ${st.round}/${ROUNDS}`),
       h('div', { class: 'top-btns' },
+        h('button', { class: 'icon-btn chat-btn', onclick: () => { unread = 0; chat.show(); render(); }, title: 'Чат' }, '💬', unread ? h('span', { class: 'badge' }, String(unread)) : null),
         h('button', { class: 'icon-btn', onclick: () => { setMuted(!isMuted()); if (!isMuted()) sfx.turn(); render(); }, title: isMuted() ? 'Включить звук' : 'Выключить звук' }, isMuted() ? '🔕' : '🔔'),
         h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?')),
     ),

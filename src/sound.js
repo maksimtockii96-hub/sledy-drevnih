@@ -51,6 +51,8 @@ export const sfx = {
   join() { if (muted) return; tone(523, 0, 0.25, 0.05, 'triangle'); tone(659, 0.12, 0.25, 0.05, 'triangle'); tone(784, 0.24, 0.45, 0.05, 'triangle'); },
   // тасовка колоды
   shuffle() { if (muted) return; for (let i = 0; i < 14; i++) noise(i * 0.045 + (i > 6 ? 0.15 : 0), 0.04, 0.05, 1800 + Math.random() * 1500); },
+  // новое сообщение в чате
+  msg() { if (muted) return; tone(1046, 0, 0.15, 0.03); tone(1568, 0.07, 0.2, 0.02); },
   // карта легла на стол
   card() { if (muted) return; noise(0, 0.05, 0.04, 1200); },
 };

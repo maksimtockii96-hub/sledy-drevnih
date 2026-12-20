@@ -106,11 +106,22 @@ function supabaseBackend() {
       const { error } = await sb.rpc('leave_game', { p_id: id });
       if (error) throw ruError(error);
     },
-    subscribe(id, cb) {
+    subscribe(id, cb, onMsg) {
       const ch = sb.channel('game-' + id)
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + id }, (p) => cb(p.new))
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new))
         .subscribe();
       return () => sb.removeChannel(ch);
+    },
+    async listMessages(gameId) {
+      const { data, error } = await sb.from('messages').select().eq('game_id', gameId).order('id', { ascending: false }).limit(100);
+      if (error) throw ruError(error);
+      return (data || []).reverse();
+    },
+    async sendMessage(gameId, name, body) {
+      const { data, error } = await sb.from('messages').insert({ game_id: gameId, name, body }).select().single();
+      if (error) throw ruError(error);
+      return data;
     },
   };
 }
@@ -185,10 +196,18 @@ function demoBackend() {
     async deleteGame(id) {
       const games = load('games', {}); delete games[id]; save('games', games);
     },
-    subscribe(id, cb) {
-      const f = (g) => { if (g.id === id) cb(g); };
+    subscribe(id, cb, onMsg) {
+      const f = (g) => { if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg); return; } if (g.id === id) cb(g); };
       listeners.add(f);
       return () => listeners.delete(f);
+    },
+    async listMessages(gameId) { return load('msgs', []).filter((m) => m.game_id === gameId).slice(-100); },
+    async sendMessage(gameId, name, body) {
+      const all = load('msgs', []);
+      const m = { id: Date.now() + Math.random(), game_id: gameId, author: me().id, name, body, created_at: new Date().toISOString() };
+      all.push(m); save('msgs', all);
+      bc.postMessage({ msg: m }); listeners.forEach((f) => f({ msg: m }));
+      return m;
     },
   };
 }
