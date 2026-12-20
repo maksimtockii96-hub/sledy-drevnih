@@ -1,6 +1,7 @@
 // Звуки синтезируются прямо в браузере (Web Audio), без файлов.
 let ctx = null;
 let muted = localStorage.getItem('muted') === '1';
+let chatMuted = localStorage.getItem('chatMuted') === '1';
 
 function ac() {
   if (!ctx) {
@@ -16,6 +17,9 @@ function ac() {
 
 export const isMuted = () => muted;
 export function setMuted(m) { muted = m; localStorage.setItem('muted', m ? '1' : '0'); }
+// Звуки чата выключаются отдельно
+export const isChatMuted = () => chatMuted;
+export function setChatMuted(m) { chatMuted = m; localStorage.setItem('chatMuted', m ? '1' : '0'); }
 
 function tone(freq, start, dur, vol = 0.15, type = 'sine') {
   const c = ac(); if (!c) return;
@@ -52,9 +56,9 @@ export const sfx = {
   // тасовка колоды
   shuffle() { if (muted) return; for (let i = 0; i < 14; i++) noise(i * 0.045 + (i > 6 ? 0.15 : 0), 0.04, 0.05, 1800 + Math.random() * 1500); },
   // новое сообщение в чате
-  msg() { if (muted) return; tone(1046, 0, 0.15, 0.03); tone(1568, 0.07, 0.2, 0.02); },
+  msg() { if (chatMuted) return; tone(1046, 0, 0.15, 0.03); tone(1568, 0.07, 0.2, 0.02); },
   // своё сообщение ушло
-  sent() { if (muted) return; tone(1320, 0, 0.08, 0.015); },
+  sent() { if (chatMuted) return; tone(1320, 0, 0.08, 0.015); },
   // тиканье часов
   tick(hi) { if (muted) return; tone(hi ? 2200 : 1700, 0, 0.03, 0.025, 'square'); },
   // карта легла на стол

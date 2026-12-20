@@ -1,3 +1,4 @@
+import { sfx, isChatMuted, setChatMuted } from './sound.js';
 // Чат комнаты: постоянный DOM-элемент поверх игры, чтобы перерисовка стола не сбрасывала ввод.
 // Умеет отвечать на сообщение (цитата) и ставить реакции.
 export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
@@ -14,7 +15,7 @@ function build() {
   el = document.createElement('div');
   el.className = 'chat';
   el.hidden = true;
-  el.innerHTML = '<div class="chat-head"><b>Чат <span class="chat-typing" hidden></span></b><button type="button" class="chat-close" title="Закрыть">✕</button></div>'
+  el.innerHTML = '<div class="chat-head"><b>Чат <span class="chat-typing" hidden></span></b><span class="chat-head-btns"><button type="button" class="chat-sound"></button><button type="button" class="chat-close" title="Закрыть">✕</button></span></div>'
     + '<div class="chat-list"></div>'
     + '<div class="chat-reply" hidden><div class="cr-text"></div><button type="button" class="cr-x" title="Не отвечать">✕</button></div>'
     + '<form class="chat-form"><input maxlength="500" placeholder="Сообщение…" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">➤</button></form>';
@@ -23,6 +24,10 @@ function build() {
   form = el.querySelector('form');
   replyBar = el.querySelector('.chat-reply');
   el.querySelector('.chat-close').addEventListener('click', () => chat.hide());
+  const snd = el.querySelector('.chat-sound');
+  const paintSnd = () => { snd.textContent = isChatMuted() ? '🔕' : '🔔'; snd.title = isChatMuted() ? 'Включить звуки чата' : 'Выключить звуки чата'; snd.classList.toggle('off', isChatMuted()); };
+  paintSnd();
+  snd.addEventListener('click', () => { setChatMuted(!isChatMuted()); paintSnd(); if (!isChatMuted()) sfx.msg(); });
   el.querySelector('.cr-x').addEventListener('click', () => setReply(null));
   list.addEventListener('click', (e) => { if (e.target === list) closeMenu(); });
   let lastTyping = 0;
