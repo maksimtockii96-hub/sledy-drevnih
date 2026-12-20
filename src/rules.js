@@ -31,6 +31,18 @@ export function sortHand(hand) {
   return hand.slice().sort((a, b) => a - b);
 }
 
+// Кто начинает раунд: в первом — firstPlayer, дальше — набравший больше очков в прошлом раунде,
+// при ничьей — тот, кто не начинал прошлый раунд.
+export function starterFor(state) {
+  const rs = state.roundScores || [];
+  if (state.round <= 1 || !rs.length) return state.firstPlayer;
+  const [a, b] = rs[rs.length - 1];
+  if (a > b) return 0;
+  if (b > a) return 1;
+  const prev = typeof state.starter === 'number' ? state.starter : state.firstPlayer;
+  return 1 - prev;
+}
+
 export function newRound(state, rnd = Math.random) {
   const deck = shuffle([...Array(ROUTES.length * 12).keys()], rnd);
   const hands = [sortHand(deck.splice(0, HAND_SIZE)), sortHand(deck.splice(0, HAND_SIZE))];
@@ -42,7 +54,8 @@ export function newRound(state, rnd = Math.random) {
     hands,
     exp: [empty(), empty()],
     discard: empty(),
-    turn: (state.round - 1) % 2 === 0 ? state.firstPlayer : 1 - state.firstPlayer,
+    turn: starterFor(state),
+    starter: starterFor(state),
     step: 'play',
     justDiscarded: null,
     last: null,
