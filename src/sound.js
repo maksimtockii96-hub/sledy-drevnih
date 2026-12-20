@@ -53,6 +53,8 @@ export const sfx = {
   shuffle() { if (muted) return; for (let i = 0; i < 14; i++) noise(i * 0.045 + (i > 6 ? 0.15 : 0), 0.04, 0.05, 1800 + Math.random() * 1500); },
   // новое сообщение в чате
   msg() { if (muted) return; tone(1046, 0, 0.15, 0.03); tone(1568, 0.07, 0.2, 0.02); },
+  // своё сообщение ушло
+  sent() { if (muted) return; tone(1320, 0, 0.08, 0.015); },
   // тиканье часов
   tick(hi) { if (muted) return; tone(hi ? 2200 : 1700, 0, 0.03, 0.025, 'square'); },
   // карта легла на стол

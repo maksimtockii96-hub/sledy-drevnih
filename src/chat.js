@@ -14,7 +14,7 @@ function build() {
   el = document.createElement('div');
   el.className = 'chat';
   el.hidden = true;
-  el.innerHTML = '<div class="chat-head"><b>Чат</b><button type="button" class="chat-close" title="Закрыть">✕</button></div>'
+  el.innerHTML = '<div class="chat-head"><b>Чат <span class="chat-typing" hidden></span></b><button type="button" class="chat-close" title="Закрыть">✕</button></div>'
     + '<div class="chat-list"></div>'
     + '<div class="chat-reply" hidden><div class="cr-text"></div><button type="button" class="cr-x" title="Не отвечать">✕</button></div>'
     + '<form class="chat-form"><input maxlength="500" placeholder="Сообщение…" autocomplete="off" enterkeyhint="send"><button class="btn primary" type="submit">➤</button></form>';
@@ -25,6 +25,12 @@ function build() {
   el.querySelector('.chat-close').addEventListener('click', () => chat.hide());
   el.querySelector('.cr-x').addEventListener('click', () => setReply(null));
   list.addEventListener('click', (e) => { if (e.target === list) closeMenu(); });
+  let lastTyping = 0;
+  input.addEventListener('input', () => {
+    if (!input.value.trim() || !api.typing) return;
+    const now = Date.now();
+    if (now - lastTyping > 2000) { lastTyping = now; api.typing(); }
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = input.value.trim();
@@ -135,7 +141,14 @@ function renderMsg(m) {
 
 export const chat = {
   open: false,
-  init(userId, send, react) { if (!el) build(); myId = userId; api = { send, react }; },
+  init(userId, send, react, typing) { if (!el) build(); myId = userId; api = { send, react, typing }; },
+  // Соперник печатает: имя или null
+  setTyping(name) {
+    if (!el) return;
+    const t = el.querySelector('.chat-typing');
+    t.hidden = !name;
+    t.textContent = name ? '· ' + name + ' печатает…' : '';
+  },
   reset() { if (!el) return; list.replaceChildren(); msgs.clear(); nodes.clear(); menuFor = null; setReply(null); },
   setEmptyHint(text) { if (el && !list.children.length) addSystem(text); },
   // Новое сообщение. Возвращает true, если его раньше не было.

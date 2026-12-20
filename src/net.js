@@ -106,13 +106,16 @@ function supabaseBackend() {
       const { error } = await sb.rpc('leave_game', { p_id: id });
       if (error) throw ruError(error);
     },
-    subscribe(id, cb, onMsg) {
-      const ch = sb.channel('game-' + id)
+    subscribe(id, cb, onMsg, onTyping) {
+      const ch = sb.channel('game-' + id, { config: { broadcast: { self: false } } })
+        .on('broadcast', { event: 'typing' }, (p) => onTyping && onTyping(p.payload))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + id }, (p) => cb(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new, true))
         .subscribe();
-      return () => sb.removeChannel(ch);
+      const off = () => sb.removeChannel(ch);
+      off.typing = (author) => { ch.send({ type: 'broadcast', event: 'typing', payload: { author } }).catch(() => {}); };
+      return off;
     },
     async listMessages(gameId) {
       const { data, error } = await sb.from('messages').select().eq('game_id', gameId).order('id', { ascending: false }).limit(100);
@@ -204,10 +207,12 @@ function demoBackend() {
     async deleteGame(id) {
       const games = load('games', {}); delete games[id]; save('games', games);
     },
-    subscribe(id, cb, onMsg) {
-      const f = (g) => { if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg, !!g.upd); return; } if (g.id === id) cb(g); };
+    subscribe(id, cb, onMsg, onTyping) {
+      const f = (g) => { if (g.typing) { if (g.typing.game_id === id && onTyping) onTyping(g.typing); return; } if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg, !!g.upd); return; } if (g.id === id) cb(g); };
       listeners.add(f);
-      return () => listeners.delete(f);
+      const off = () => listeners.delete(f);
+      off.typing = (author) => bc.postMessage({ typing: { game_id: id, author } });
+      return off;
     },
     async listMessages(gameId) { return load('msgs', []).filter((m) => m.game_id === gameId).slice(-100); },
     async toggleReaction(id, emoji) {

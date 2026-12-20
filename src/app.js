@@ -30,6 +30,19 @@ let nudgeAt = 0;
 let nudgeRang = false;
 let justDrew = null;
 let unread = 0;
+let typingUntil = 0;
+let typingTimer = null;
+
+function onTyping(p) {
+  if (!game || !p || p.author === user.id) return;
+  const was = Date.now() < typingUntil;
+  typingUntil = Date.now() + 3500;
+  const name = (seat === 0 ? game.guest_name : game.host_name) || 'Соперник';
+  chat.setTyping(name);
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => { typingUntil = 0; chat.setTyping(null); render(); }, 3600);
+  if (!was) render();
+}
 let turnKey = null;     // чей ход и в каком раунде мы отслеживаем
 let turnSince = 0;      // когда (по нашим часам) начался текущий ход
 let tickTimer = null;
@@ -81,6 +94,7 @@ function onMessage(m, isUpdate) {
   if (!game || m.game_id !== game.id) return;
   if (isUpdate) { chat.update(m); return; }
   const fresh = chat.add(m);
+  if (fresh && m.author !== user.id) { typingUntil = 0; chat.setTyping(null); if (chat.open) sfx.msg(); }
   if (fresh && m.author !== user.id && !chat.open) { unread++; sfx.msg(); render(); }
 }
 chat.onHide = () => render();
@@ -332,7 +346,7 @@ function seatOf(g) { return g.host === user.id ? 0 : 1; }
 function stopGame() {
   if (unsub) { unsub(); unsub = null; }
   clearInterval(pollTimer); pollTimer = null;
-  game = null; selected = null; unread = 0; turnKey = null;
+  game = null; selected = null; unread = 0; turnKey = null; typingUntil = 0; chat.setTyping(null);
   chat.hide(); chat.reset();
   document.title = 'Следы древних';
 }
@@ -345,12 +359,14 @@ async function openGame(id) {
     const g = await api.getGame(id);
     if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
     setGame(g);
+    unsub = api.subscribe(id, (row) => setGame(row), onMessage, onTyping);
+    const sub = unsub;
     chat.init(user.id,
-      (text, replyTo) => api.sendMessage(g.id, user.name, text, replyTo).then((m) => chat.add(m)),
-      (id, emoji) => api.toggleReaction(id, emoji));
+      (text, replyTo) => api.sendMessage(g.id, user.name, text, replyTo).then((m) => { sfx.sent(); chat.add(m); }),
+      (id2, emoji) => api.toggleReaction(id2, emoji),
+      () => sub.typing && sub.typing(user.id));
     chat.reset();
     loadMessages(false);
-    unsub = api.subscribe(id, (row) => setGame(row), onMessage);
     pollTimer = setInterval(refresh, 8000);
   } catch (ex) { toast(ex.message); location.hash = '#/'; }
 }
@@ -536,7 +552,9 @@ function renderGame() {
       back,
       h('div', { class: 'round' }, `Раунд ${st.round}/${ROUNDS}`),
       h('div', { class: 'top-btns' },
-        h('button', { class: 'icon-btn chat-btn', onclick: () => { unread = 0; chat.show(); render(); }, title: 'Чат' }, '💬', unread ? h('span', { class: 'badge' }, String(unread)) : null),
+        h('button', { class: 'icon-btn chat-btn', onclick: () => { unread = 0; chat.show(); render(); }, title: 'Чат' }, '💬',
+          unread ? h('span', { class: 'badge' }, String(unread)) : null,
+          Date.now() < typingUntil && !chat.open ? h('span', { class: 'typing-dots' }, h('i'), h('i'), h('i')) : null),
         h('button', { class: 'icon-btn', onclick: () => { setMuted(!isMuted()); if (!isMuted()) sfx.turn(); render(); }, title: isMuted() ? 'Включить звук' : 'Выключить звук' }, isMuted() ? '🔕' : '🔔'),
         h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?')),
     ),

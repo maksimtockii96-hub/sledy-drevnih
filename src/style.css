@@ -254,3 +254,9 @@ body.in-game { overflow: hidden; }
 .chat-reply[hidden] { display: none; }
 .chat-reply .cr-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-reply .cr-x { background: none; border: none; font-size: 14px; }
+
+.chat-typing { font-family: system-ui, sans-serif; font-weight: 400; font-size: 13px; color: #9a5a2a; font-style: italic; }
+.typing-dots { position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); display: flex; gap: 2px; background: #fbf6ea; border-radius: 8px; padding: 2px 4px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.typing-dots i { width: 4px; height: 4px; border-radius: 50%; background: #9a5a2a; animation: tdot 1s infinite; }
+.typing-dots i:nth-child(2) { animation-delay: .15s; } .typing-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes tdot { 0%, 60%, 100% { opacity: .3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
