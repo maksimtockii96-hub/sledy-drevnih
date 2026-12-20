@@ -24,10 +24,18 @@ let recovery = false;
 let modal = null;         // 'rules' | null
 let dismissedEnd = null;
 let bannerUntil = 0;
+let nudgeKey = null;
+let nudgeAt = 0;
+let nudgeRang = false;
+let justDrew = null;
 
 // Звуки и баннер по изменению состояния партии
 function react(prev, next, prevGuest, nextGuest) {
   if (!prev) return;
+  if (prev.hands && next.hands && prev.phase === 'play' && next.hands[seat].length > prev.hands[seat].length) {
+    const had = new Set(prev.hands[seat]);
+    justDrew = next.hands[seat].find((c) => !had.has(c)) ?? null;
+  }
   if (!prevGuest && nextGuest && seat === 0) sfx.join();
   const dealt = next.phase === 'play' && next.deck && next.deck.length === 44 && (prev.phase !== 'play' || prev.round !== next.round || prev.matchNo !== next.matchNo || !prev.deck || prev.deck.length !== 44);
   if (dealt) sfx.shuffle();
@@ -354,6 +362,14 @@ function renderGame() {
   }
 
   const myTurn = st.phase === 'play' && st.turn === seat;
+  // Напоминание взять карту, если игрок задумался после хода
+  let showNudge = false;
+  if (myTurn && st.step === 'draw' && !busy) {
+    const key = g.id + ':' + g.version;
+    if (nudgeKey !== key) { nudgeKey = key; nudgeAt = Date.now() + 6000; nudgeRang = false; setTimeout(() => render(), 6050); }
+    showNudge = Date.now() >= nudgeAt;
+    if (showNudge && !nudgeRang) { nudgeRang = true; sfx.turn(); }
+  }
   const myScore = scorePlayer(st.exp[seat]);
   const oppScore = scorePlayer(st.exp[1 - seat]);
   const fresh = st.last && st.last.seat !== seat ? st.last.card : null;
@@ -419,7 +435,7 @@ function renderGame() {
   // Рука
   const hand = h('div', { class: 'hand' + (myTurn && st.step === 'play' ? ' active' : '') },
     st.hands[seat].map((c) => cardEl(c, {
-      size: 'big', selected: c === selected,
+      size: 'big', selected: c === selected, fresh: c === justDrew && selected === null,
       onclick: myTurn && st.step === 'play' && !busy ? () => { selected = selected === c ? null : c; render(); } : null,
     })));
 
@@ -462,6 +478,7 @@ function renderGame() {
     hand,
     flash ? h('div', { class: 'toast' }, flash) : null,
     Date.now() < bannerUntil ? h('div', { class: 'turn-banner' }, 'Твой ход!') : null,
+    showNudge ? h('div', { class: 'nudge' }, 'Возьми карту: из колоды или сверху стопки на столе') : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
       ? h('button', { class: 'btn primary float', onclick: () => { dismissedEnd = null; render(); } }, 'Итоги раунда') : null,

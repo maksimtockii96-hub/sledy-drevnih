@@ -202,3 +202,11 @@ body.in-game { overflow: hidden; }
   animation: banner 1.8s ease forwards;
 }
 @keyframes banner { 0% { opacity: 0; transform: translate(-50%, -40%) scale(.8); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); } 20% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+.nudge {
+  position: fixed; left: 50%; bottom: calc(var(--hand-w) * 1.4 + 90px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 44;
+  background: #fbf6ea; color: #2b1a0c; font-weight: 800; font-size: 16px; text-align: center;
+  padding: 12px 18px; border-radius: 14px; border: 3px solid var(--gold); box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  width: max-content; max-width: 90vw; pointer-events: none; animation: nudge 1.4s ease-in-out infinite;
+}
+@keyframes nudge { 50% { transform: translateX(-50%) translateY(-4px); box-shadow: 0 12px 28px rgba(0,0,0,.55), 0 0 0 4px rgba(224,180,90,.4); } }
