@@ -194,6 +194,6 @@ function demoBackend() {
 }
 
 export function createBackend() {
-  const demo = new URLSearchParams(location.search).has('demo') || !CONFIG.supabaseUrl;
+  const demo = new URLSearchParams(location.search).has('demo') || !CONFIG.supabaseUrl || !CONFIG.supabaseKey;
   return demo ? demoBackend() : supabaseBackend();
 }
