@@ -46,11 +46,11 @@ function noise(start, dur, vol = 0.12, freq = 2500) {
 
 export const sfx = {
   // мягкий колокольчик: твой ход
-  turn() { if (muted) return; tone(880, 0, 0.5, 0.09); tone(1320, 0.12, 0.6, 0.06); },
+  turn() { if (muted) return; tone(880, 0, 0.5, 0.05); tone(1320, 0.12, 0.6, 0.03); },
   // друг зашёл в комнату
-  join() { if (muted) return; tone(523, 0, 0.25, 0.1, 'triangle'); tone(659, 0.12, 0.25, 0.1, 'triangle'); tone(784, 0.24, 0.45, 0.1, 'triangle'); },
+  join() { if (muted) return; tone(523, 0, 0.25, 0.05, 'triangle'); tone(659, 0.12, 0.25, 0.05, 'triangle'); tone(784, 0.24, 0.45, 0.05, 'triangle'); },
   // тасовка колоды
-  shuffle() { if (muted) return; for (let i = 0; i < 14; i++) noise(i * 0.045 + (i > 6 ? 0.15 : 0), 0.04, 0.1, 1800 + Math.random() * 1500); },
+  shuffle() { if (muted) return; for (let i = 0; i < 14; i++) noise(i * 0.045 + (i > 6 ? 0.15 : 0), 0.04, 0.05, 1800 + Math.random() * 1500); },
   // карта легла на стол
-  card() { if (muted) return; noise(0, 0.06, 0.12, 1200); },
+  card() { if (muted) return; noise(0, 0.05, 0.04, 1200); },
 };
