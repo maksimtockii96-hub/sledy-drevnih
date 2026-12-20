@@ -232,3 +232,10 @@ body.in-game { overflow: hidden; }
 .turn-timer { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; color: #e8dcc4; background: rgba(0,0,0,.3); border-radius: 8px; padding: 2px 7px; }
 .turn-timer.late { color: #2b1a0c; background: var(--gold); animation: pulse-t 1s ease-in-out infinite; }
 @keyframes pulse-t { 50% { opacity: .7; } }
+
+.match-score { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; padding: 3px 8px; border-radius: 10px; background: rgba(0,0,0,.28); color: #e8dcc4; white-space: nowrap; overflow: hidden; }
+.ms-label { color: #b9a988; font-size: 12px; }
+.ms-name { overflow: hidden; text-overflow: ellipsis; max-width: 28vw; font-weight: 600; }
+.ms-num { font-weight: 900; font-size: 17px; font-variant-numeric: tabular-nums; }
+.ms-sep { color: #b9a988; font-weight: 700; }
+.match-score .lead { color: var(--gold); }

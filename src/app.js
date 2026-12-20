@@ -537,10 +537,22 @@ function renderGame() {
         h('button', { class: 'icon-btn', onclick: () => { setMuted(!isMuted()); if (!isMuted()) sfx.turn(); render(); }, title: isMuted() ? 'Включить звук' : 'Выключить звук' }, isMuted() ? '🔕' : '🔔'),
         h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?')),
     ),
+    (() => {
+      const a = st.totals[seat], b = st.totals[1 - seat];
+      const lead = a > b ? 'me' : b > a ? 'opp' : '';
+      return h('div', { class: 'match-score' },
+        h('span', { class: 'ms-label' }, 'Счёт матча'),
+        h('span', { class: 'ms-name' + (lead === 'me' ? ' lead' : '') }, (lead === 'me' ? '👑 ' : '') + myName),
+        h('span', { class: 'ms-num' + (lead === 'me' ? ' lead' : '') }, String(a)),
+        h('span', { class: 'ms-sep' }, ':'),
+        h('span', { class: 'ms-num' + (lead === 'opp' ? ' lead' : '') }, String(b)),
+        h('span', { class: 'ms-name' + (lead === 'opp' ? ' lead' : '') }, oppName + (lead === 'opp' ? ' 👑' : '')),
+      );
+    })(),
     h('div', { class: 'player-bar opp' + (!myTurn && st.phase === 'play' ? ' turn' : '') },
       h('span', { class: 'pname' }, oppName),
       !myTurn && st.phase === 'play' ? h('span', { class: 'turn-timer' + (elapsedSec() >= TICK_AFTER ? ' late' : '') }, '⏱ ' + fmtClock(elapsedSec())) : null,
-      h('span', { class: 'ptotal' }, `матч ${st.totals[1 - seat]}`), roundLive(oppScore.total)),
+      h('span', { class: 'ptotal' }, 'раунд'), roundLive(oppScore.total)),
     h('div', { class: 'table' },
       expRow(1 - seat, false),
       board,
@@ -549,7 +561,7 @@ function renderGame() {
     h('div', { class: 'player-bar me' + (myTurn ? ' turn' : '') },
       h('span', { class: 'pname' }, myName + ' (вы)'),
       myTurn ? h('span', { class: 'turn-timer' + (elapsedSec() >= TICK_AFTER ? ' late' : '') }, '⏱ ' + fmtClock(elapsedSec())) : null,
-      h('span', { class: 'ptotal' }, `матч ${st.totals[seat]}`), roundLive(myScore.total)),
+      h('span', { class: 'ptotal' }, 'раунд'), roundLive(myScore.total)),
     h('div', { class: 'turn-bar' }, deck,
       actions || h('div', { class: 'hint-bar' + (myTurn ? ' mine' : '') }, hint, lastLine ? h('div', { class: 'last' }, lastLine) : null)),
     hand,
