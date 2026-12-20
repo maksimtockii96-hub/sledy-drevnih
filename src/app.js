@@ -4,6 +4,7 @@ import {
 } from './rules.js';
 import { createBackend } from './net.js';
 import { injectCardArt } from './art.js';
+import { sfx, isMuted, setMuted } from './sound.js';
 
 injectCardArt(ROUTES);
 
@@ -22,6 +23,23 @@ let flashTimer = null;
 let recovery = false;
 let modal = null;         // 'rules' | null
 let dismissedEnd = null;
+let bannerUntil = 0;
+
+// Звуки и баннер по изменению состояния партии
+function react(prev, next, prevGuest, nextGuest) {
+  if (!prev) return;
+  if (!prevGuest && nextGuest && seat === 0) sfx.join();
+  const dealt = next.phase === 'play' && next.deck && next.deck.length === 44 && (prev.phase !== 'play' || prev.round !== next.round || prev.matchNo !== next.matchNo || !prev.deck || prev.deck.length !== 44);
+  if (dealt) sfx.shuffle();
+  else if (next.last && JSON.stringify(next.last) !== JSON.stringify(prev.last) && next.last.seat !== seat) sfx.card();
+  const myTurnNow = next.phase === 'play' && next.turn === seat;
+  const myTurnBefore = prev.phase === 'play' && prev.turn === seat;
+  if (myTurnNow && !myTurnBefore) {
+    setTimeout(() => sfx.turn(), dealt ? 900 : 250);
+    bannerUntil = Date.now() + 1800;
+    setTimeout(() => render(), 1850);
+  }
+}
 
 // ---------- DOM helper ----------
 function h(tag, attrs, ...kids) {
@@ -267,8 +285,10 @@ function setGame(row) {
   if (game && row.id === game.id && row.version < game.version) return;
   const prevTurn = game && game.state && game.state.turn;
   const changed = !game || row.version !== game.version || row.guest !== game.guest;
+  const prevRow = game && game.id === row.id ? game : null;
   game = row;
   seat = seatOf(row);
+  if (prevRow) react(prevRow.state, row.state, prevRow.guest, row.guest);
   if (changed && !busy) selected = null;
   // Хост запускает матч, когда пришёл соперник
   if (row.guest && row.state.phase === 'lobby' && seat === 0) {
@@ -287,6 +307,7 @@ async function commit(newState) {
   const prev = game;
   // оптимистично
   game = { ...game, state: newState };
+  react(prev.state, newState, prev.guest, prev.guest);
   render();
   try {
     const row = await api.saveState(prev.id, newState, prev.version);
@@ -304,6 +325,7 @@ function act(action) {
   try {
     const ns = applyAction(game.state, seat, action);
     selected = null;
+    sfx.card();
     commit(ns);
   } catch (ex) { toast(ex.message); }
 }
@@ -340,8 +362,8 @@ function renderGame() {
   let hint = '';
   if (st.phase === 'play') {
     if (!myTurn) hint = busy ? 'Сохраняю ход…' : `Ход: ${oppName}…`;
-    else if (st.step === 'play') hint = selected === null ? 'Ваш ход: выберите карту в руке' : 'Выложите карту в экспедицию или сбросьте её';
-    else hint = 'Возьмите карту: из колоды или с верха любой стопки сброса';
+    else if (st.step === 'play') hint = selected === null ? 'Твой ход: выбери карту в руке' : 'Выложи карту в свой ряд или сбрось её';
+    else hint = 'Теперь возьми карту: из колоды или сверху любой стопки';
   }
   let lastLine = '';
   if (st.last && st.last.seat !== seat && st.phase === 'play') {
@@ -422,7 +444,9 @@ function renderGame() {
     h('header', { class: 'topbar game-top' },
       back,
       h('div', { class: 'round' }, `Раунд ${st.round}/${ROUNDS}`),
-      h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?'),
+      h('div', { class: 'top-btns' },
+        h('button', { class: 'icon-btn', onclick: () => { setMuted(!isMuted()); if (!isMuted()) sfx.turn(); render(); }, title: isMuted() ? 'Включить звук' : 'Выключить звук' }, isMuted() ? '🔕' : '🔔'),
+        h('button', { class: 'icon-btn', onclick: () => { modal = 'rules'; render(); }, title: 'Правила' }, '?')),
     ),
     h('div', { class: 'player-bar opp' + (!myTurn && st.phase === 'play' ? ' turn' : '') },
       h('span', { class: 'pname' }, oppName), h('span', { class: 'ptotal' }, `матч ${st.totals[1 - seat]}`), roundLive(oppScore.total)),
@@ -437,6 +461,7 @@ function renderGame() {
       actions || h('div', { class: 'hint-bar' + (myTurn ? ' mine' : '') }, hint, lastLine ? h('div', { class: 'last' }, lastLine) : null)),
     hand,
     flash ? h('div', { class: 'toast' }, flash) : null,
+    Date.now() < bannerUntil ? h('div', { class: 'turn-banner' }, 'Твой ход!') : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
       ? h('button', { class: 'btn primary float', onclick: () => { dismissedEnd = null; render(); } }, 'Итоги раунда') : null,

@@ -34,8 +34,8 @@ async function turn(p) {
   return p.evaluate(async () => {
     const sl = (ms) => new Promise((r) => setTimeout(r, ms));
     const hint = document.querySelector('.hint-bar')?.textContent || '';
-    if (!hint.startsWith('Ваш ход') && !hint.startsWith('Выложите') && !hint.startsWith('Возьмите')) return 'wait';
-    if (hint.startsWith('Ваш ход')) {
+    if (!hint.startsWith('Твой ход') && !hint.startsWith('Выложи') && !hint.startsWith('Теперь возьми')) return 'wait';
+    if (hint.startsWith('Твой ход')) {
       const cards = [...document.querySelectorAll('.hand .card')];
       cards[Math.floor(Math.random() * cards.length)].click(); await sl(50);
       const btns = [...document.querySelectorAll('.actions .btn')];
@@ -49,12 +49,13 @@ async function turn(p) {
     return 'ok';
   });
 }
-let n = 0, shot = false;
+let n = 0, shot = false, shot2 = false;
 for (let i = 0; i < 400; i++) {
   const ended = await A.$('.modal .score-table');
   if (ended) break;
   for (const p of [A, B]) { const r = await turn(p); if (r === 'ok') n++; }
   if (n > 14 && !shot) { shot = true; await A.screenshot({ path: '/tmp/shots/mid-A.png' }); console.log('hand bottom', await A.evaluate(() => [document.querySelector('.hand .card').getBoundingClientRect().bottom, innerHeight])); await B.screenshot({ path: '/tmp/shots/mid-B.png' }); }
+  if (n > 30 && !shot2) { shot2 = true; await A.bringToFront(); await A.setViewport({ width: 1280, height: 860 }); await sleep(300); await A.screenshot({ path: '/tmp/shots/desktop-mid.png' }); await A.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }); await sleep(200); }
   await sleep(100);
 }
 console.log('turns', n);
