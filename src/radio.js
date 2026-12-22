@@ -13,6 +13,13 @@ let talking = false;
 let wantTalk = false;
 let connectTimer = null;
 let warned = false;
+const pending = { in: [], out: [] };   // кандидаты, пришедшие раньше описания соединения
+async function flush(which) {
+  const pc = which === 'in' ? inPc : outPc;
+  if (!pc || !pc.remoteDescription) return;
+  const list = pending[which]; pending[which] = [];
+  for (const c of list) await pc.addIceCandidate(c).catch(() => {});
+}
 
 export const radio = {
   talking: false,       // я сейчас говорю
@@ -43,9 +50,9 @@ export const radio = {
     }
     if (!wantTalk) return; // уже отпустил, пока спрашивали микрофон
     setTalk(true);
-    if (!outPc || ['failed', 'closed', 'disconnected'].includes(outPc.connectionState)) connectOut();
+    if (!outPc || radio.status === 'fail' || ['failed', 'closed', 'disconnected'].includes(outPc.connectionState)) connectOut();
   },
-  release() { wantTalk = false; setTalk(false); },
+  release() { wantTalk = false; setTalk(false); if (radio.status === 'fail') warned = false; },
   // Сигнал от второго игрока
   async signal(p) {
     if (!p || p.from === me) return;
@@ -53,6 +60,7 @@ export const radio = {
       if (p.t === 'ptt') { radio.peerTalking = !!p.on; onState('peer'); return; }
       if (p.t === 'offer') {
         if (inPc) try { inPc.close(); } catch {}
+        pending.in = [];
         inPc = new RTCPeerConnection({ iceServers: ICE });
         inPc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'out', c: e.candidate, from: me });
         inPc.ontrack = (e) => {
@@ -60,16 +68,22 @@ export const radio = {
           audioEl.srcObject = e.streams[0] || new MediaStream([e.track]);
           audioEl.play().catch(() => {});
         };
-        await inPc.setRemoteDescription(p.sdp);
+        const pc = inPc;
+        await pc.setRemoteDescription(p.sdp);
+        if (pc !== inPc) return;
+        await flush('in');
         const ans = await inPc.createAnswer();
         await inPc.setLocalDescription(ans);
         send({ t: 'answer', sdp: inPc.localDescription, from: me });
-      } else if (p.t === 'answer' && outPc) {
+      } else if (p.t === 'answer' && outPc && !outPc.remoteDescription) {
         await outPc.setRemoteDescription(p.sdp);
+        await flush('out');
       } else if (p.t === 'ice') {
         // кандидат для нашего приёмника (to:'in') пришёл от передатчика друга
-        const pc = p.to === 'in' ? inPc : outPc;
-        if (pc) await pc.addIceCandidate(p.c).catch(() => {});
+        const which = p.to === 'in' ? 'in' : 'out';
+        const pc = which === 'in' ? inPc : outPc;
+        if (pc && pc.remoteDescription) await pc.addIceCandidate(p.c).catch(() => {});
+        else pending[which].push(p.c);
       }
     } catch (ex) { console.warn('radio', ex); }
   },
@@ -88,6 +102,7 @@ function fail(text) { onState('error', text); }
 async function connectOut() {
   if (outPc) try { outPc.close(); } catch {}
   radio.status = 'connecting'; onState('status');
+  pending.out = [];
   const pc = new RTCPeerConnection({ iceServers: ICE });
   outPc = pc;
   stream.getAudioTracks().forEach((t) => pc.addTrack(t, stream));
@@ -95,7 +110,7 @@ async function connectOut() {
   pc.onconnectionstatechange = () => {
     if (pc !== outPc) return;
     if (pc.connectionState === 'connected') { clearTimeout(connectTimer); radio.status = 'ok'; warned = false; onState('status'); }
-    if (pc.connectionState === 'failed') { clearTimeout(connectTimer); radio.status = ''; onState('status'); noLink(); }
+    if (pc.connectionState === 'failed') { clearTimeout(connectTimer); radio.status = 'fail'; onState('status'); noLink(); }
   };
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
@@ -103,8 +118,8 @@ async function connectOut() {
   clearTimeout(connectTimer);
   connectTimer = setTimeout(() => {
     if (pc !== outPc || pc.connectionState === 'connected') return;
-    radio.status = ''; onState('status'); noLink();
-  }, 9000);
+    radio.status = 'fail'; onState('status'); noLink();
+  }, 10000);
 }
 
 function noLink() {

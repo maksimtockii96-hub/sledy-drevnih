@@ -693,7 +693,7 @@ function renderGame() {
     Date.now() < bannerUntil ? h('div', { class: 'turn-banner' }, 'Твой ход!') : null,
     !g.bot && (radio.talking || radio.peerTalking) ? h('div', { class: 'radio-live' + (radio.talking ? ' me' : '') },
       h('span', { class: 'rl-icon' }, radio.talking ? '🎙' : '🔊'),
-      radio.talking ? (radio.status === 'connecting' ? 'Подключаю рацию…' : 'В эфире: тебя слышат') : `${oppName} говорит`) : null,
+      radio.talking ? (radio.status === 'ok' ? 'В эфире: тебя слышат' : radio.status === 'fail' ? 'Нет связи с другом' : 'Подключаю рацию…') : `${oppName} говорит`) : null,
     showNudge ? h('div', { class: 'nudge' }, 'Возьми карту: из колоды или сверху стопки на столе') : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
