@@ -2,6 +2,11 @@
 // договариваются они через тот же канал игры. Звук в одну сторону: у каждого свой «передатчик».
 import { CONFIG } from './config.js';
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, ...(CONFIG.turn || [])];
+let extraIce = [];       // сервер-посредник (TURN), если настроен
+let getIce = null;
+let gotAnswer = false;
+const iceServers = () => [...ICE, ...extraIce];
+async function loadIce() { if (!getIce) return; try { const x = await getIce(); if (Array.isArray(x)) extraIce = x; } catch {} }
 
 let send = null;        // отправить сигнал второму игроку
 let me = null;
@@ -26,8 +31,9 @@ export const radio = {
   talking: false,       // я сейчас говорю
   peerTalking: false,   // друг сейчас говорит
   status: '',           // '', 'connecting', 'ok'
-  init(userId, signal, stateCb) {
+  init(userId, signal, stateCb, iceFn) {
     radio.stop(); me = userId; onState = stateCb || (() => {});
+    getIce = iceFn || null; loadIce();
     // описания соединения превращаем в обычные объекты, иначе их не переслать
     send = signal ? (p) => signal(JSON.parse(JSON.stringify(p))) : null;
     // сообщаем другу, что зашли: если у него включена рация, он заново подключится к нам
@@ -66,7 +72,7 @@ export const radio = {
       if (p.t === 'offer') {
         if (inPc) try { inPc.close(); } catch {}
         pending.in = [];
-        inPc = new RTCPeerConnection({ iceServers: ICE });
+        inPc = new RTCPeerConnection({ iceServers: iceServers() });
         inPc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'out', c: e.candidate, from: me });
         inPc.ontrack = (e) => {
           if (!audioEl) { audioEl = document.createElement('audio'); audioEl.autoplay = true; audioEl.setAttribute('playsinline', ''); document.body.append(audioEl); }
@@ -81,6 +87,7 @@ export const radio = {
         await inPc.setLocalDescription(ans);
         send({ t: 'answer', sdp: inPc.localDescription, from: me });
       } else if (p.t === 'answer' && outPc && !outPc.remoteDescription) {
+        gotAnswer = true;
         await outPc.setRemoteDescription(p.sdp);
         await flush('out');
       } else if (p.t === 'ice') {
@@ -107,8 +114,9 @@ function fail(text) { onState('error', text); }
 async function connectOut() {
   if (outPc) try { outPc.close(); } catch {}
   radio.status = 'connecting'; onState('status');
-  pending.out = [];
-  const pc = new RTCPeerConnection({ iceServers: ICE });
+  pending.out = []; gotAnswer = false;
+  if (!extraIce.length) await loadIce();
+  const pc = new RTCPeerConnection({ iceServers: iceServers() });
   outPc = pc;
   stream.getAudioTracks().forEach((t) => pc.addTrack(t, stream));
   pc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'in', c: e.candidate, from: me });
@@ -130,5 +138,7 @@ async function connectOut() {
 function noLink() {
   if (warned) return;
   warned = true;
-  fail('Рация не соединилась. Друг должен быть в этой партии, а мобильный интернет иногда не пускает прямую связь. Попробуйте Wi-Fi или отправьте голосовое в чате.');
+  fail(gotAnswer
+    ? 'Рация: ваши интернеты не соединяются напрямую. Нужен сервер-посредник, пока можно отправлять голосовые в чате.'
+    : 'Рация: друг не ответил. Он не в этой партии или у него старая версия игры, пусть перезапустит игру.');
 }

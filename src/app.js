@@ -457,7 +457,7 @@ async function openGame(id) {
       if (kind === 'me' && radio.talking) sfx.radio(true);
       if (kind === 'me' && !radio.talking) sfx.radio(false);
       if (game) render();
-    });
+    }, () => api.turnServers && api.turnServers());
     chat.init(user.id,
       (text, replyTo) => api.sendMessage(g.id, user.name, text, replyTo).then((m) => { sfx.sent(); chat.add(m); }),
       (id2, emoji) => api.toggleReaction(id2, emoji),

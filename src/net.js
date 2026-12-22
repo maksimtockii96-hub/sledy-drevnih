@@ -28,6 +28,7 @@ function ruError(e) {
 }
 
 // ---------------- Supabase ----------------
+let turnCache = null;
 function supabaseBackend() {
   const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -155,6 +156,16 @@ function supabaseBackend() {
       const { data, error } = await sb.from('messages').insert(row).select().single();
       if (error) throw ruError(error);
       return data;
+    },
+    // Сервер-посредник для рации: адрес выдачи ключей хранится в базе, только для вошедших игроков
+    async turnServers() {
+      if (turnCache) return turnCache;
+      const { data, error } = await sb.rpc('turn_url');
+      if (error || !data) return [];
+      const r = await fetch(data);
+      const j = await r.json();
+      turnCache = Array.isArray(j) ? j : (j.iceServers || []);
+      return turnCache;
     },
     // Закрытый журнал ходов: игроки могут только дописывать, читать его нельзя
     async appendLog(id, hist, deals) {
