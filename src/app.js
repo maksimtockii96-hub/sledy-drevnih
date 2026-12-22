@@ -6,6 +6,7 @@ import { createBackend } from './net.js';
 import { injectCardArt } from './art.js';
 import { sfx, isMuted, setMuted } from './sound.js';
 import { chat } from './chat.js';
+import { botAction } from './bot.js';
 
 injectCardArt(ROUTES);
 
@@ -283,7 +284,9 @@ async function renderHome() {
       h('div', { class: 'who' }, user.name, ' ', h('button', { class: 'link', onclick: () => api.signOut() }, 'Выйти')),
     ),
     h('div', { class: 'panel' },
-      h('button', { class: 'btn primary big', onclick: createGame }, 'Создать игру'),
+      h('div', { class: 'mode-row' },
+        h('button', { class: 'btn primary big', onclick: createGame }, '👥 Играть с другом'),
+        h('button', { class: 'btn big bot-btn', onclick: () => { location.hash = '#/bot'; } }, '🤖 Играть с ботом')),
       h('form', { class: 'join-row', onsubmit: async (e) => {
         e.preventDefault();
         err.textContent = '';
@@ -301,7 +304,10 @@ async function renderHome() {
 
   try {
     const games = await api.listGames();
-    list.replaceChildren(...(games.length ? games.map(gameItem) : [h('div', { class: 'hint' }, 'Пока нет партий. Создайте игру и отправьте другу ссылку.')]));
+    const bg = loadBotGame();
+    const items = games.map(gameItem);
+    if (bg) items.unshift(botItem(bg));
+    list.replaceChildren(...(items.length ? items : [h('div', { class: 'hint' }, 'Пока нет партий. Создайте игру и отправьте другу ссылку или сыграйте с ботом.')]));
   } catch (ex) { list.replaceChildren(h('div', { class: 'err' }, ex.message)); }
 }
 
@@ -333,6 +339,21 @@ function gameItem(g) {
   );
 }
 
+function botItem(g) {
+  const st = g.state;
+  const status = st.phase === 'play' ? (st.turn === 0 ? 'Ваш ход' : 'Ход бота') : st.phase === 'matchEnd' ? 'Матч окончен' : `Раунд ${st.round} окончен`;
+  let armed = false;
+  const del = h('button', { class: 'del', title: 'Удалить партию', onclick: (e) => {
+    e.stopPropagation();
+    if (!armed) { armed = true; del.textContent = 'Удалить?'; del.classList.add('armed'); setTimeout(() => { armed = false; del.textContent = '✕'; del.classList.remove('armed'); }, 3000); return; }
+    localStorage.removeItem(botKey()); renderHome();
+  } }, '✕');
+  return h('div', { class: 'game-item' + (st.phase === 'play' && st.turn === 0 ? ' mine' : ''), onclick: () => { location.hash = '#/bot'; } },
+    h('div', { class: 'gi-main' }, h('div', { class: 'gi-opp' }, 'против бота ' + BOT_NAME), h('div', { class: 'gi-status' }, `${status} · раунд ${st.round}/${ROUNDS}`)),
+    h('div', { class: 'gi-score' }, `${st.totals[0]} : ${st.totals[1]}`),
+    del);
+}
+
 async function createGame() {
   try {
     const g = await api.createGame(user.name, { phase: 'lobby' });
@@ -340,10 +361,48 @@ async function createGame() {
   } catch (ex) { toast(ex.message); }
 }
 
+// ---------- Игра с ботом (идёт целиком в браузере, без сервера) ----------
+const BOT_NAME = 'Следопыт 🤖';
+let botTimer = null;
+const botKey = () => 'botGame:' + user.id;
+function loadBotGame() { try { return JSON.parse(localStorage.getItem(botKey()) || 'null'); } catch { return null; } }
+function saveBotGame(g) { try { localStorage.setItem(botKey(), JSON.stringify(g)); } catch { /* место кончилось */ } }
+
+function openBotGame(fresh) {
+  stopGame();
+  let g = fresh ? null : loadBotGame();
+  if (!g) {
+    g = { id: 'bot', bot: true, code: '', host: user.id, guest: 'bot', host_name: user.name, guest_name: BOT_NAME, state: newMatch(null), version: 0 };
+    saveBotGame(g);
+  }
+  game = g; seat = 0;
+  syncTurnClock();
+  render();
+  scheduleBot();
+}
+
+// Бот думает как человек: пауза перед ходом и перед добором
+function scheduleBot() {
+  clearTimeout(botTimer);
+  if (!game || !game.bot) return;
+  const st = game.state;
+  if (st.phase !== 'play' || st.turn !== 1) return;
+  const delay = st.step === 'play' ? 900 + Math.random() * 900 : 600 + Math.random() * 600;
+  botTimer = setTimeout(() => {
+    if (!game || !game.bot || game.state.turn !== 1 || game.state.phase !== 'play') return;
+    try {
+      const a = botAction(game.state, 1);
+      const ns = applyAction(game.state, 1, a);
+      commit(ns);
+    } catch (ex) { console.error(ex); }
+  }, delay);
+}
+
 // ---------- Игра ----------
-function seatOf(g) { return g.host === user.id ? 0 : 1; }
+function seatOf(g) { return g.bot ? 0 : g.host === user.id ? 0 : 1; }
 
 function stopGame() {
+  clearTimeout(botTimer);
   if (unsub) { unsub(); unsub = null; }
   clearInterval(pollTimer); pollTimer = null;
   game = null; selected = null; unread = 0; turnKey = null; typingUntil = 0; chat.setTyping(null);
@@ -372,7 +431,7 @@ async function openGame(id) {
 }
 
 async function refresh() {
-  if (!game || busy) return;
+  if (!game || busy || game.bot) return;
   try { const g = await api.getGame(game.id); if (g) setGame(g); } catch { /* тихо */ }
   loadMessages(true);
 }
@@ -400,6 +459,18 @@ function setGame(row) {
 }
 
 async function commit(newState) {
+  if (game && game.bot) {
+    const prev = game;
+    game = { ...game, state: newState, version: game.version + 1 };
+    saveBotGame(game);
+    react(prev.state, newState, prev.guest, prev.guest);
+    syncTurnClock();
+    const myTurn = newState.phase === 'play' && newState.turn === seat;
+    document.title = (myTurn ? '● Ваш ход · ' : '') + 'Следы древних';
+    render();
+    scheduleBot();
+    return;
+  }
   if (busy) return;
   busy = true;
   const prev = game;
@@ -552,7 +623,7 @@ function renderGame() {
       back,
       h('div', { class: 'round' }, `Раунд ${st.round}/${ROUNDS}`),
       h('div', { class: 'top-btns' },
-        h('button', { class: 'icon-btn chat-btn', onclick: () => { unread = 0; chat.show(); render(); }, title: 'Чат' }, '💬',
+        g.bot ? null : h('button', { class: 'icon-btn chat-btn', onclick: () => { unread = 0; chat.show(); render(); }, title: 'Чат' }, '💬',
           unread ? h('span', { class: 'badge' }, String(unread)) : null,
           Date.now() < typingUntil && !chat.open ? h('span', { class: 'typing-dots' }, h('i'), h('i'), h('i')) : null),
         h('button', { class: 'icon-btn', onclick: () => { setMuted(!isMuted()); if (!isMuted()) sfx.turn(); render(); }, title: isMuted() ? 'Включить звук' : 'Выключить звук' }, isMuted() ? '🔕' : '🔔'),
@@ -658,7 +729,7 @@ async function share(link) {
 function render() {
   if (recovery) return renderNewPassword();
   if (!user) return renderAuth();
-  if (game && location.hash.startsWith('#/game/')) return renderGame();
+  if (game && (location.hash.startsWith('#/game/') || location.hash === '#/bot')) return renderGame();
   if (location.hash === '' || location.hash === '#/' || location.hash === '#') return renderHome();
 }
 
@@ -672,6 +743,7 @@ async function route() {
     catch (ex) { toast(ex.message); location.replace('#/'); }
     return;
   }
+  if (hash === '#/bot') { if (game && game.bot) return render(); return openBotGame(false); }
   if ((m = hash.match(/^#\/game\/([\w-]+)/))) return openGame(m[1]);
   if (hash.includes('access_token') || hash.includes('error')) {
     history.replaceState(null, '', location.pathname + location.search);

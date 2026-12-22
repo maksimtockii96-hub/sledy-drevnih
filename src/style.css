@@ -270,3 +270,6 @@ body.in-game { overflow: hidden; }
 .cm-more { position: absolute; top: 4px; right: -40px; background: rgba(255,255,255,.8); border: 1px solid #dccaa6; border-radius: 10px; font-size: 11px; padding: 1px 5px; opacity: .55; }
 .chat-msg.mine .cm-more { right: auto; left: -40px; }
 .chat-msg:hover .cm-more { opacity: 1; }
+
+.mode-row { display: flex; flex-direction: column; gap: 10px; }
+.bot-btn { background: #2f5d4a; border-color: #2f5d4a; color: #fff; }

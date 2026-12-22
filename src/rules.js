@@ -46,6 +46,8 @@ export function starterFor(state) {
 export function newRound(state, rnd = Math.random) {
   const deck = shuffle([...Array(ROUTES.length * 12).keys()], rnd);
   const hands = [sortHand(deck.splice(0, HAND_SIZE)), sortHand(deck.splice(0, HAND_SIZE))];
+  // Запись раздачи и ходов: по ним потом можно разбирать партии
+  const deals = [...(state.deals || []), { round: state.round, deck: deck.slice(), hands }].slice(-9);
   const empty = () => ROUTES.map(() => []);
   return {
     ...state,
@@ -60,6 +62,9 @@ export function newRound(state, rnd = Math.random) {
     step: 'play',
     justDiscarded: null,
     last: null,
+    known: [[], []],
+    deals,
+    hist: state.hist || [],
     roundScores: state.roundScores || [],
   };
 }
@@ -71,6 +76,8 @@ export function newMatch(prev) {
     roundScores: [],
     firstPlayer: prev && typeof prev.firstPlayer === 'number' ? 1 - prev.firstPlayer : 0,
     matchNo: prev && prev.matchNo ? prev.matchNo + 1 : 1,
+    hist: prev && prev.hist ? prev.hist : [],
+    deals: prev && prev.deals ? prev.deals : [],
   });
 }
 
@@ -121,8 +128,11 @@ export function applyAction(state, seat, action) {
       s.justDiscarded = r;
     }
     hand.splice(idx, 1);
+    // Карты, взятые со стола, видели оба игрока: запоминаем, у кого они на руке
+    if (s.known) s.known[seat] = s.known[seat].filter((c) => c !== action.card);
     s.step = 'draw';
     s.last = { seat, type: action.type, card: action.card };
+    s.hist = [...(s.hist || []), `${seat}${action.type === 'play' ? 'p' : 'd'}${action.card}`].slice(-900);
     return s;
   }
 
@@ -137,9 +147,12 @@ export function applyAction(state, seat, action) {
       if (r === s.justDiscarded) throw new Error('Нельзя сразу забрать карту, которую вы только что сбросили');
       if (!s.discard[r] || !s.discard[r].length) throw new Error('Эта стопка пуста');
       card = s.discard[r].pop();
+      s.known = s.known || [[], []];
+      s.known[seat] = [...s.known[seat], card];
     }
     s.hands[seat] = sortHand([...hand, card]);
     s.last = { ...(s.last || {}), drawFrom: action.from, drewSeat: seat };
+    s.hist = [...(s.hist || []), `${seat}t${action.from === 'deck' ? 'k' : action.from}`].slice(-900);
     s.justDiscarded = null;
     s.step = 'play';
     s.turn = 1 - seat;
