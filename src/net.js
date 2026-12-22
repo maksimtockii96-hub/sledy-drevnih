@@ -156,6 +156,11 @@ function supabaseBackend() {
       if (error) throw ruError(error);
       return data;
     },
+    // Закрытый журнал ходов: игроки могут только дописывать, читать его нельзя
+    async appendLog(id, hist, deals) {
+      const { error } = await sb.rpc('append_game_log', { p_id: id, p_hist: hist, p_deals: deals });
+      if (error) throw error;
+    },
     async toggleReaction(id, emoji) {
       const { data, error } = await sb.rpc('toggle_reaction', { p_id: id, p_emoji: emoji });
       if (error) throw ruError(error);

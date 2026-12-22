@@ -433,6 +433,8 @@ async function openGame(id) {
     const g = await api.getGame(id);
     if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
     setGame(g);
+    logOk = false;
+    if (api.appendLog) api.appendLog(id, [], []).then(() => { logOk = true; }).catch(() => {});
     unsub = api.subscribe(id, (row) => setGame(row), onMessage, onTyping, (p) => radio.signal(p));
     const sub = unsub;
     radio.init(user.id, sub.signal, (kind, text) => {
@@ -481,6 +483,7 @@ function setGame(row) {
   render();
 }
 
+let logOk = false;   // закрытый журнал ходов доступен (SQL выполнен)
 async function commit(newState) {
   if (game && game.bot) {
     const prev = game;
@@ -504,7 +507,11 @@ async function commit(newState) {
   syncTurnClock();
   render();
   try {
-    const row = await api.saveState(prev.id, newState, prev.version);
+    // Журнал ходов уходит в закрытую таблицу, а из общей партии убирается, чтобы его не видел никто из игроков
+    const hist = newState.hist || [], deals = newState.deals || [];
+    const toSave = logOk && (hist.length || deals.length) ? { ...newState, hist: [], deals: [] } : newState;
+    const row = await api.saveState(prev.id, toSave, prev.version);
+    if (toSave !== newState) api.appendLog(prev.id, hist, deals).catch(() => {});
     busy = false;
     setGame(row);
   } catch (ex) {
@@ -849,15 +856,29 @@ async function checkUpdate() {
     const { v } = await r.json();
     if (v && v !== BUILD) {
       updateShown = true;
-      const b = document.createElement('button');
+      const b = document.createElement('div');
       b.className = 'update-bar';
-      b.textContent = 'Вышло обновление игры: нажми, чтобы обновить';
-      b.addEventListener('click', () => location.reload());
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'ub-go';
+      go.textContent = 'Вышло обновление игры: нажми, чтобы обновить';
+      go.addEventListener('click', () => location.reload());
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'ub-x'; x.title = 'Позже'; x.textContent = '✕';
+      x.addEventListener('click', () => b.remove());   // обновится само при следующем запуске
+      b.append(go, x);
       document.body.append(b);
     }
   } catch { /* нет сети */ }
 }
 setInterval(checkUpdate, 60000);
+
+// Высота экрана по видимой области: на некоторых телефонах 100dvh заходит под системные кнопки
+function fitHeight() {
+  const h = Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight);
+  if (h > 200) document.documentElement.style.setProperty('--app-h', h + 'px');
+}
+fitHeight();
+window.addEventListener('resize', fitHeight);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fitHeight);
+window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
