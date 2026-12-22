@@ -47,7 +47,7 @@ export function newRound(state, rnd = Math.random) {
   const deck = shuffle([...Array(ROUTES.length * 12).keys()], rnd);
   const hands = [sortHand(deck.splice(0, HAND_SIZE)), sortHand(deck.splice(0, HAND_SIZE))];
   // Запись раздачи и ходов: по ним потом можно разбирать партии
-  const deals = [...(state.deals || []), { round: state.round, deck: deck.slice(), hands }].slice(-9);
+  const deals = [...(state.deals || []), { round: state.round, deck: deck.slice(), hands: hands.map((x) => x.slice()) }].slice(-9);
   const empty = () => ROUTES.map(() => []);
   return {
     ...state,

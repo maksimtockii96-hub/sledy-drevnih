@@ -58,6 +58,8 @@ export const sfx = {
   // новое сообщение в чате
   msg() { if (chatMuted) return; tone(1046, 0, 0.15, 0.03); tone(1568, 0.07, 0.2, 0.02); },
   // своё сообщение ушло
+  // щелчок рации: выше при нажатии, ниже при отпускании
+  radio(on) { if (muted) return; tone(on ? 1500 : 1000, 0, 0.05, 0.02, 'square'); },
   sent() { if (chatMuted) return; tone(1320, 0, 0.08, 0.015); },
   // тиканье часов
   tick(hi) { if (muted) return; tone(hi ? 2200 : 1700, 0, 0.03, 0.025, 'square'); },

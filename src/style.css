@@ -281,3 +281,27 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .col-view .col-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 6px 0; }
 .col-view .card { --cw: min(64px, calc((100vw - 90px) / 5)); }
 .col-formula { text-align: center; font-weight: 800; font-size: 17px; }
+
+/* Рация */
+.top-left { display: flex; gap: 6px; align-items: center; }
+.radio-btn { touch-action: none; -webkit-touch-callout: none; user-select: none; display: inline-flex; align-items: center; justify-content: center; transition: background .12s, box-shadow .12s, transform .12s; }
+.radio-btn svg { pointer-events: none; }
+.radio-btn.on { background: #2fbf57; color: #fff; border-color: #7dffa0; box-shadow: 0 0 0 3px rgba(47,191,87,.45), 0 0 18px rgba(47,191,87,.9); transform: scale(1.08); }
+.radio-btn.peer:not(.on) { color: #7dffa0; box-shadow: 0 0 0 2px rgba(125,255,160,.5); animation: radioPulse 1s ease-in-out infinite; }
+@keyframes radioPulse { 50% { box-shadow: 0 0 0 5px rgba(125,255,160,.15); } }
+.radio-live { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 8px;
+  background: rgba(10,30,16,.92); color: #c9ffd8; border: 2px solid #2fbf57; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 15px; pointer-events: none; box-shadow: 0 4px 18px rgba(0,0,0,.4); }
+.radio-live.me { background: #1f8f3f; color: #fff; }
+.radio-live .rl-icon { animation: radioBlink .8s ease-in-out infinite; }
+@keyframes radioBlink { 50% { opacity: .35; } }
+
+/* Голосовые в чате */
+.chat-mic { min-width: 42px; }
+.chat-mic.rec { background: #c8362b; color: #fff; }
+.chat-rec { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(200,54,43,.12); border-top: 1px solid rgba(200,54,43,.3); font-weight: 600; }
+.chat-rec .dot { width: 10px; height: 10px; border-radius: 50%; background: #c8362b; animation: radioBlink .8s infinite; }
+.chat-rec .grow { flex: 1; }
+.voice { display: flex; align-items: center; gap: 8px; }
+.voice-play { width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--accent, #c99a3a); color: #fff; font-size: 14px; cursor: pointer; flex: none; }
+.voice-bar { flex: 1; min-width: 90px; height: 4px; border-radius: 2px; background: rgba(0,0,0,.15); overflow: hidden; }
+.voice-bar i { display: block; height: 100%; width: 0; background: currentColor; opacity: .6; }

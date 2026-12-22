@@ -7,6 +7,7 @@ import { injectCardArt } from './art.js';
 import { sfx, isMuted, setMuted } from './sound.js';
 import { chat } from './chat.js';
 import { botAction } from './bot.js';
+import { radio } from './radio.js';
 
 injectCardArt(ROUTES);
 
@@ -415,6 +416,7 @@ function seatOf(g) { return g.bot ? 0 : g.host === user.id ? 0 : 1; }
 
 function stopGame() {
   clearTimeout(botTimer);
+  radio.stop();
   viewCol = null;
   if (unsub) { unsub(); unsub = null; }
   clearInterval(pollTimer); pollTimer = null;
@@ -431,12 +433,20 @@ async function openGame(id) {
     const g = await api.getGame(id);
     if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
     setGame(g);
-    unsub = api.subscribe(id, (row) => setGame(row), onMessage, onTyping);
+    unsub = api.subscribe(id, (row) => setGame(row), onMessage, onTyping, (p) => radio.signal(p));
     const sub = unsub;
+    radio.init(user.id, sub.signal, (kind, text) => {
+      if (kind === 'error') toast(text);
+      if (kind === 'me' && radio.talking) sfx.radio(true);
+      if (kind === 'me' && !radio.talking) sfx.radio(false);
+      if (game) render();
+    });
     chat.init(user.id,
       (text, replyTo) => api.sendMessage(g.id, user.name, text, replyTo).then((m) => { sfx.sent(); chat.add(m); }),
       (id2, emoji) => api.toggleReaction(id2, emoji),
-      () => sub.typing && sub.typing(user.id));
+      () => sub.typing && sub.typing(user.id),
+      (blob, sec, replyTo) => api.sendVoice(g.id, user.name, blob, sec, replyTo).then((m) => { sfx.sent(); chat.add(m); }),
+      (path) => api.voiceUrl(path));
     chat.reset();
     loadMessages(false);
     pollTimer = setInterval(refresh, 8000);
@@ -520,7 +530,7 @@ function renderGame() {
   const oppName = (seat === 0 ? g.guest_name : g.host_name) || 'Соперник';
   const myName = (seat === 0 ? g.host_name : g.guest_name) || user.name;
 
-  const back = h('button', { class: 'icon-btn', onclick: () => { location.hash = '#/'; }, title: 'К списку партий' }, '←');
+  const back = h('button', { class: 'icon-btn', onclick: () => { modal = 'leave'; render(); }, title: 'В главное меню' }, '←');
 
   if (!g.guest || st.phase === 'lobby') {
     const link = location.href.split('#')[0] + '#/join/' + g.code;
@@ -534,6 +544,7 @@ function renderGame() {
         h('button', { class: 'btn primary', onclick: () => share(link) }, navigator.share ? 'Поделиться ссылкой' : 'Скопировать ссылку'),
       ),
       flash ? h('div', { class: 'toast' }, flash) : null,
+      modal === 'leave' ? leaveModal() : null,
     ));
   }
 
@@ -634,7 +645,7 @@ function renderGame() {
 
   mount(h('div', { class: 'screen game' },
     h('header', { class: 'topbar game-top' },
-      back,
+      h('div', { class: 'top-left' }, back, g.bot ? null : radioBtn()),
       h('div', { class: 'round' }, `Раунд ${st.round}/${ROUNDS}`),
       h('div', { class: 'top-btns' },
         g.bot ? null : h('button', { class: 'icon-btn chat-btn', onclick: () => { unread = 0; chat.show(); render(); }, title: 'Чат' }, '💬',
@@ -673,11 +684,15 @@ function renderGame() {
     hand,
     flash ? h('div', { class: 'toast' }, flash) : null,
     Date.now() < bannerUntil ? h('div', { class: 'turn-banner' }, 'Твой ход!') : null,
+    !g.bot && (radio.talking || radio.peerTalking) ? h('div', { class: 'radio-live' + (radio.talking ? ' me' : '') },
+      h('span', { class: 'rl-icon' }, radio.talking ? '🎙' : '🔊'),
+      radio.talking ? (radio.status === 'connecting' ? 'Подключаю рацию…' : 'В эфире: тебя слышат') : `${oppName} говорит`) : null,
     showNudge ? h('div', { class: 'nudge' }, 'Возьми карту: из колоды или сверху стопки на столе') : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
       ? h('button', { class: 'btn primary float', onclick: () => { dismissedEnd = null; render(); } }, 'Итоги раунда') : null,
     modal === 'rules' ? rulesModal() : null,
+    modal === 'leave' ? leaveModal() : null,
     viewCol ? colModal(st, viewCol, viewCol.s === seat ? 'Ваша' : oppName) : null,
   ));
 }
@@ -730,6 +745,33 @@ function endModal(st, myName, oppName) {
   ));
 }
 
+// Рация: держишь — говоришь. Отпускание ловим на всём окне, потому что кнопка перерисовывается.
+const RADIO_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 1.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="5" y="6" width="12" height="16.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="7.5" y="8.5" width="7" height="4.5" rx="1" fill="currentColor"/><circle cx="9" cy="16" r="1" fill="currentColor"/><circle cx="13" cy="16" r="1" fill="currentColor"/><circle cx="9" cy="19.3" r="1" fill="currentColor"/><circle cx="13" cy="19.3" r="1" fill="currentColor"/></svg>';
+function radioBtn() {
+  const b = h('button', {
+    class: 'icon-btn radio-btn' + (radio.talking ? ' on' : '') + (radio.peerTalking ? ' peer' : ''),
+    title: 'Рация: держите и говорите',
+    onpointerdown: (e) => { e.preventDefault(); radio.press(); },
+    oncontextmenu: (e) => e.preventDefault(),
+  });
+  b.innerHTML = RADIO_SVG;
+  return b;
+}
+['pointerup', 'pointercancel', 'blur'].forEach((ev) => window.addEventListener(ev, () => radio.release()));
+document.addEventListener('visibilitychange', () => { if (document.hidden) radio.release(); });
+
+// Стрелка «назад» сначала спрашивает
+function leaveModal() {
+  const close = () => { modal = null; render(); };
+  return h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'modal leave' },
+    h('h2', null, 'Выйти в главное меню?'),
+    h('div', { class: 'small' }, 'Партия сохранится, вернуться можно в любой момент из списка партий.'),
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: close }, 'Остаться'),
+      h('button', { class: 'btn primary', onclick: () => { modal = null; location.hash = '#/'; } }, 'Выйти в меню')),
+  ));
+}
+
 function rulesModal() {
   const close = () => { modal = null; render(); };
   return h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'modal rules' },
@@ -764,6 +806,7 @@ function render() {
 }
 
 async function route() {
+  if (modal === 'leave') modal = null;
   if (recovery) return renderNewPassword();
   if (!user) { stopGame(); return renderAuth(); }
   const hash = location.hash;

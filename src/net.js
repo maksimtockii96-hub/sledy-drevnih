@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { CONFIG } from './config.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const fmtSec = (s) => Math.floor(s / 60) + ':' + String(Math.round(s) % 60).padStart(2, '0');
 export function makeCode(n = 5) {
   let s = '';
   const a = new Uint32Array(n);
@@ -113,16 +114,35 @@ function supabaseBackend() {
       const { error } = await sb.rpc('leave_game', { p_id: id });
       if (error) throw ruError(error);
     },
-    subscribe(id, cb, onMsg, onTyping) {
+    subscribe(id, cb, onMsg, onTyping, onSignal) {
       const ch = sb.channel('game-' + id, { config: { broadcast: { self: false } } })
         .on('broadcast', { event: 'typing' }, (p) => onTyping && onTyping(p.payload))
+        .on('broadcast', { event: 'rtc' }, (p) => onSignal && onSignal(p.payload))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + id }, (p) => cb(p.new))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new))
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: 'game_id=eq.' + id }, (p) => onMsg && onMsg(p.new, true))
         .subscribe();
       const off = () => sb.removeChannel(ch);
       off.typing = (author) => { ch.send({ type: 'broadcast', event: 'typing', payload: { author } }).catch(() => {}); };
+      off.signal = (payload) => { ch.send({ type: 'broadcast', event: 'rtc', payload }).catch(() => {}); };
       return off;
+    },
+    // Голосовое: файл в хранилище «voice», в чате сообщение со ссылкой на него
+    async sendVoice(gameId, name, blob, sec, replyTo) {
+      const ext = /mp4|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm';
+      const path = `${gameId}/${Date.now()}-${makeCode(6)}.${ext}`;
+      const up = await sb.storage.from('voice').upload(path, blob, { contentType: blob.type || 'audio/webm' });
+      if (up.error) throw new Error(/bucket|not found|policy|security/i.test(up.error.message) ? 'Голосовые заработают после SQL для голоса.' : up.error.message);
+      const row = { game_id: gameId, name, body: '🎤 Голосовое ' + fmtSec(sec), audio: path };
+      if (replyTo) row.reply_to = replyTo;
+      const { data, error } = await sb.from('messages').insert(row).select().single();
+      if (error) throw new Error(/audio/i.test(error.message) ? 'Голосовые заработают после SQL для голоса.' : ruError(error).message);
+      return data;
+    },
+    async voiceUrl(path) {
+      const { data, error } = await sb.storage.from('voice').createSignedUrl(path, 3600);
+      if (error) throw ruError(error);
+      return data.signedUrl;
     },
     async listMessages(gameId) {
       const { data, error } = await sb.from('messages').select().eq('game_id', gameId).order('id', { ascending: false }).limit(100);
@@ -214,13 +234,22 @@ function demoBackend() {
     async deleteGame(id) {
       const games = load('games', {}); delete games[id]; save('games', games);
     },
-    subscribe(id, cb, onMsg, onTyping) {
-      const f = (g) => { if (g.typing) { if (g.typing.game_id === id && onTyping) onTyping(g.typing); return; } if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg, !!g.upd); return; } if (g.id === id) cb(g); };
+    subscribe(id, cb, onMsg, onTyping, onSignal) {
+      const f = (g) => { if (g.rtc) { if (g.rtc.game_id === id && onSignal) onSignal(g.rtc.p); return; } if (g.typing) { if (g.typing.game_id === id && onTyping) onTyping(g.typing); return; } if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg, !!g.upd); return; } if (g.id === id) cb(g); };
       listeners.add(f);
       const off = () => listeners.delete(f);
       off.typing = (author) => bc.postMessage({ typing: { game_id: id, author } });
+      off.signal = (p) => bc.postMessage({ rtc: { game_id: id, p } });
       return off;
     },
+    async sendVoice(gameId, name, blob, sec, replyTo) {
+      const audio = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
+      const m = await this.sendMessage(gameId, name, '🎤 Голосовое ' + fmtSec(sec), replyTo);
+      const all = load('msgs', []); const x = all.find((y) => y.id === m.id); x.audio = audio; save('msgs', all);
+      bc.postMessage({ msg: x, upd: true });
+      return x;
+    },
+    async voiceUrl(path) { return path; },
     async listMessages(gameId) { return load('msgs', []).filter((m) => m.game_id === gameId).slice(-100); },
     async toggleReaction(id, emoji) {
       const all = load('msgs', []);
