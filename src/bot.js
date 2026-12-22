@@ -11,11 +11,13 @@ const C = ROUTES.length;
 export const DEFAULT_P = {
   pDraw: 0.3,        // на какую долю невидимых старших карт масти рассчитывать (с поправкой на время)
   startMin: 2,       // сколько полезных карт масти нужно на руке, чтобы открыть экспедицию
-  startMargin: 4,    // насколько экспедиция должна обещать плюс, чтобы её открыть
+  startMargin: 0,    // насколько экспедиция должна обещать плюс, чтобы её открыть
   lateStart: 10,     // меньше карт в колоде — новых экспедиций не открываем
   feed: 0.5,         // насколько боимся отдать сопернику полезную карту
   feedCold: 0.25,    // то же для масти, в которой соперник пока не замечен
   wagerMargin: 6,    // рукопожатие кладём, только если масть обещает хотя бы столько без него
+  coldEarly: 0.12,   // доп. страх отдать карту в масть, которую ещё никто не начал (в начале раунда)
+  wagerCold: 1,      // во сколько обходится сброс рукопожатия в нетронутую масть в начале раунда
 };
 
 const maxNum = (col) => col.reduce((m, c) => Math.max(m, cardValue(c)), 0);
@@ -107,11 +109,17 @@ function evaluate(ctx, hand, myExp, discard, deck, unseen) {
     const knownC = oppKnown.filter((x) => cardRoute(x) === c);
     const hot = oc.length > 0 || knownC.length > 0;          // соперник собирает эту масть
     const oW = oc.filter(isWager).length + (oMx === 0 ? knownC.filter(isWager).length : 0);
+    // Насколько рано: в начале раунда соперник ещё успеет собрать любую масть
+    const early = Math.max(0, Math.min(1, (deck - 12) / 24));
+    // Сколько карт этой масти ещё может прийти сопернику (не у нас на руке, не на столе)
+    const free = unseen.filter((x) => cardRoute(x) === c).length / 12;
     if (isWager(top)) {
-      if (oMx === 0) total -= hot ? 9 : (deck > 20 ? 2 : 0);
+      if (oMx === 0) total -= hot ? 9 : (deck > 20 ? 2 : 0) + P.wagerCold * early * free * 3;
     } else if (cardValue(top) > oMx) {
-      const kf = hot ? P.feed : (deck > 12 ? P.feedCold : 0);
-      total -= cardValue(top) * (1 + oW) * kf;
+      const v = cardValue(top);
+      const kf = hot ? P.feed : (deck > 12 ? P.feedCold : 0) + P.coldEarly * early * free * 2;
+      // крупная карта в нетронутой масти — подарок: соперник может зайти в масть почти без риска
+      total -= v * (1 + oW) * kf * (hot ? 1 : (v >= 6 ? 1 + (v - 5) / 5 : 0.6));
     }
   }
   // Не гоняем по кругу карту, которую сами взяли со стола
