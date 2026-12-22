@@ -693,7 +693,7 @@ function renderGame() {
     Date.now() < bannerUntil ? h('div', { class: 'turn-banner' }, 'Твой ход!') : null,
     !g.bot && (radio.talking || radio.peerTalking) ? h('div', { class: 'radio-live' + (radio.talking ? ' me' : '') },
       h('span', { class: 'rl-icon' }, radio.talking ? '🎙' : '🔊'),
-      radio.talking ? (radio.status === 'ok' ? 'В эфире: тебя слышат' : radio.status === 'fail' ? 'Нет связи с другом' : 'Подключаю рацию…') : `${oppName} говорит`) : null,
+      radio.talking ? (radio.status === 'ok' ? 'Рация включена: тебя слышно' : radio.status === 'fail' ? 'Нет связи с другом' : 'Подключаю рацию…') : `${oppName}: рация включена`) : null,
     showNudge ? h('div', { class: 'nudge' }, 'Возьми карту: из колоды или сверху стопки на столе') : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd !== g.version ? endModal(st, myName, oppName) : null,
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
@@ -752,19 +752,19 @@ function endModal(st, myName, oppName) {
   ));
 }
 
-// Рация: держишь — говоришь. Отпускание ловим на всём окне, потому что кнопка перерисовывается.
+// Рация: нажал — микрофон включён (кнопка горит), нажал ещё раз — выключен.
 const RADIO_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 1.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="5" y="6" width="12" height="16.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="7.5" y="8.5" width="7" height="4.5" rx="1" fill="currentColor"/><circle cx="9" cy="16" r="1" fill="currentColor"/><circle cx="13" cy="16" r="1" fill="currentColor"/><circle cx="9" cy="19.3" r="1" fill="currentColor"/><circle cx="13" cy="19.3" r="1" fill="currentColor"/></svg>';
 function radioBtn() {
+  const on = radio.talking || radio.wanted();
   const b = h('button', {
-    class: 'icon-btn radio-btn' + (radio.talking ? ' on' : '') + (radio.peerTalking ? ' peer' : ''),
-    title: 'Рация: держите и говорите',
-    onpointerdown: (e) => { e.preventDefault(); radio.press(); },
-    oncontextmenu: (e) => e.preventDefault(),
+    class: 'icon-btn radio-btn' + (on ? ' on' : '') + (radio.peerTalking ? ' peer' : ''),
+    title: on ? 'Выключить рацию' : 'Включить рацию',
+    onclick: () => { if (radio.talking || radio.wanted()) radio.release(); else radio.press(); render(); },
   });
   b.innerHTML = RADIO_SVG;
   return b;
 }
-['pointerup', 'pointercancel', 'blur'].forEach((ev) => window.addEventListener(ev, () => radio.release()));
+// Свернул приложение — микрофон выключается
 document.addEventListener('visibilitychange', () => { if (document.hidden) radio.release(); });
 
 // Стрелка «назад» сначала спрашивает

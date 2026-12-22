@@ -1,6 +1,7 @@
 // Рация: держишь кнопку — друг слышит сразу. Голос идёт напрямую между телефонами (WebRTC),
 // договариваются они через тот же канал игры. Звук в одну сторону: у каждого свой «передатчик».
-const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+import { CONFIG } from './config.js';
+const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, ...(CONFIG.turn || [])];
 
 let send = null;        // отправить сигнал второму игроку
 let me = null;
@@ -29,6 +30,8 @@ export const radio = {
     radio.stop(); me = userId; onState = stateCb || (() => {});
     // описания соединения превращаем в обычные объекты, иначе их не переслать
     send = signal ? (p) => signal(JSON.parse(JSON.stringify(p))) : null;
+    // сообщаем другу, что зашли: если у него включена рация, он заново подключится к нам
+    if (send) setTimeout(() => send && send({ t: 'hello', from: me }), 1500);
   },
   stop() {
     talking = wantTalk = false; radio.talking = radio.peerTalking = false; radio.status = '';
@@ -52,11 +55,13 @@ export const radio = {
     setTalk(true);
     if (!outPc || radio.status === 'fail' || ['failed', 'closed', 'disconnected'].includes(outPc.connectionState)) connectOut();
   },
+  wanted() { return wantTalk; },
   release() { wantTalk = false; setTalk(false); if (radio.status === 'fail') warned = false; },
   // Сигнал от второго игрока
   async signal(p) {
     if (!p || p.from === me) return;
     try {
+      if (p.t === 'hello') { if (talking && stream) connectOut(); return; }
       if (p.t === 'ptt') { radio.peerTalking = !!p.on; onState('peer'); return; }
       if (p.t === 'offer') {
         if (inPc) try { inPc.close(); } catch {}
