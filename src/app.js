@@ -379,6 +379,19 @@ function logBotGame(g, now) {
   if (now) send(); else botLogTimer = setTimeout(send, 4000);
 }
 
+// Системная кнопка «Назад» в партии: сначала закрывает открытое окно, потом спрашивает о выходе
+function guardBack() { if (!(history.state && history.state.guard)) history.pushState({ guard: 1 }, '', location.href); }
+window.addEventListener('popstate', () => {
+  if (!game || !/^#\/(game|bot)/.test(location.hash)) return;
+  if (chat.open) chat.hide();
+  else if (viewCol) viewCol = null;
+  else if (modal === 'leave') modal = null;
+  else if (modal) modal = null;
+  else modal = 'leave';
+  guardBack();
+  render();
+});
+
 function openBotGame(fresh) {
   stopGame();
   let g = fresh ? null : loadBotGame();
@@ -391,6 +404,7 @@ function openBotGame(fresh) {
   game = g; seat = 0;
   syncTurnClock();
   render();
+  guardBack();
   scheduleBot();
 }
 
@@ -433,6 +447,7 @@ async function openGame(id) {
     const g = await api.getGame(id);
     if (!g) { toast('Партия не найдена'); location.hash = '#/'; return; }
     setGame(g);
+    guardBack();
     logOk = false;
     if (api.appendLog) api.appendLog(id, [], []).then(() => { logOk = true; }).catch(() => {});
     unsub = api.subscribe(id, (row) => setGame(row), onMessage, onTyping, (p) => radio.signal(p));
