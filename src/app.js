@@ -25,6 +25,7 @@ let flashTimer = null;
 let recovery = false;
 let modal = null;         // 'rules' | null
 let dismissedEnd = null;
+let viewCol = null;    // просмотр экспедиции: { s: место игрока, c: масть }
 let bannerUntil = 0;
 let nudgeKey = null;
 let nudgeAt = 0;
@@ -403,6 +404,7 @@ function seatOf(g) { return g.bot ? 0 : g.host === user.id ? 0 : 1; }
 
 function stopGame() {
   clearTimeout(botTimer);
+  viewCol = null;
   if (unsub) { unsub(); unsub = null; }
   clearInterval(pollTimer); pollTimer = null;
   game = null; selected = null; unread = 0; turnKey = null; typingUntil = 0; chat.setTyping(null);
@@ -567,7 +569,7 @@ function renderGame() {
           : h('div', { class: 'slot' }));
       return h('div', {
         class: 'exp-col r-' + i + (target ? ' target' : ''),
-        onclick: target ? () => act({ type: 'play', card: selected }) : null,
+        onclick: target ? () => act({ type: 'play', card: selected }) : col.length ? () => { viewCol = { s, c: i }; render(); } : null,
       }, mine ? [label, stack] : [stack, label]);
     }));
 
@@ -664,6 +666,22 @@ function renderGame() {
     (st.phase === 'roundEnd' || st.phase === 'matchEnd') && dismissedEnd === g.version
       ? h('button', { class: 'btn primary float', onclick: () => { dismissedEnd = null; render(); } }, 'Итоги раунда') : null,
     modal === 'rules' ? rulesModal() : null,
+    viewCol ? colModal(st, viewCol, viewCol.s === seat ? 'Ваша' : oppName) : null,
+  ));
+}
+
+// Все карты одной экспедиции в ряд
+function colModal(st, v, whose) {
+  const r = ROUTES[v.c];
+  const col = st.exp[v.s][v.c];
+  const sc = scoreColumn(col);
+  const close = () => { viewCol = null; render(); };
+  return h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'modal col-view' },
+    h('h2', null, `${r.icon} ${r.name}`),
+    h('div', { class: 'small' }, `${v.s === seat ? 'Ваша экспедиция' : 'Экспедиция: ' + whose} · карт: ${col.length}`),
+    h('div', { class: 'col-row' }, col.map((c) => cardEl(c, { size: 'big' }))),
+    h('div', { class: 'col-formula' }, 'Сейчас: ', formula(sc)),
+    h('button', { class: 'btn primary', onclick: close }, 'Закрыть'),
   ));
 }
 

@@ -15,7 +15,7 @@ async function register(p, name, email) {
 }
 await register(A, 'Макс', 'a@x.ru');
 await A.bringToFront();
-await A.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent === 'Создать игру').click());
+await A.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.includes('с другом')).click());
 await sleep(400);
 await A.screenshot({ path: '/tmp/shots/lobby.png' });
 console.log('lobby ok');

@@ -273,3 +273,11 @@ body.in-game { overflow: hidden; }
 
 .mode-row { display: flex; flex-direction: column; gap: 10px; }
 .bot-btn { background: #2f5d4a; border-color: #2f5d4a; color: #fff; }
+
+/* Без выделения текста и поиска по долгому нажатию в игре; поля ввода работают как обычно */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.exp-col { cursor: pointer; }
+.col-view .col-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 6px 0; }
+.col-view .card { --cw: min(64px, calc((100vw - 90px) / 5)); }
+.col-formula { text-align: center; font-weight: 800; font-size: 17px; }
