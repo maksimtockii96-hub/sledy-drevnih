@@ -17,7 +17,13 @@ export const DEFAULT_P = {
   feedCold: 0.25,    // то же для масти, в которой соперник пока не замечен
   wagerMargin: 6,    // рукопожатие кладём, только если масть обещает хотя бы столько без него
   coldEarly: 0.12,   // доп. страх отдать карту в масть, которую ещё никто не начал (в начале раунда)
-  wagerCold: 1,      // во сколько обходится сброс рукопожатия в нетронутую масть в начале раунда
+  wagerCold: 2,      // во сколько обходится сброс рукопожатия в нетронутую масть в начале раунда
+  tempo: 1,          // поправка к числу оставшихся ходов
+  fracW: 1,          // вес неполного последнего хода (затягивание раунда)
+  drawBias: 1,       // со стола берём только с явной выгодой
+  stallPen: 1.5,       // в конце раунда каждый сброс даёт сопернику карту, чтобы тянуть время
+  stallDeck: 8,      // с какого остатка колоды это учитывать
+  mix: 0.4,          // насколько близкие по силе ходы считаем равными
 };
 
 const maxNum = (col) => col.reduce((m, c) => Math.max(m, cardValue(c)), 0);
@@ -70,7 +76,6 @@ function colorOptions(col, handCards, unseenNums, pDraw, canStart, P) {
 
 function evaluate(ctx, hand, myExp, discard, deck, unseen) {
   const { P, oppExp, oppKnown, myKnown } = ctx;
-  const budget = Math.ceil(deck / 2);   // сколько ходов у нас ещё будет
   const pDraw = unseen.length ? Math.min(1, (deck / 2) / unseen.length) * P.pDraw : 0;
   const cols = [];
   for (let c = 0; c < C; c++) {
@@ -78,26 +83,36 @@ function evaluate(ctx, hand, myExp, discard, deck, unseen) {
     const un = unseen.filter((x) => cardRoute(x) === c && !isWager(x)).map(cardValue);
     cols.push(colorOptions(myExp[c], mine, un, pDraw, deck >= P.lateStart, P));
   }
-  // Распределяем оставшиеся ходы между мастями жадно по приросту очков
+  // Распределяем оставшиеся ходы между мастями жадно по приросту очков.
+  // Ходов осталось примерно deck/2 (дробно): каждая карта, взятая из колоды, отнимает полхода,
+  // поэтому, когда есть что выкладывать, выгодно тянуть раунд, забирая карты со стола.
   const k = cols.map(() => 0);
   let total = cols.reduce((s, c) => s + (c.opts[0] === -Infinity ? 0 : c.opts[0]), 0);
-  let left = budget - Math.round(cols.reduce((s, c) => s + c.extraCnt, 0) * 0.5);
-  while (left > 0) {
+  const budgetF = Math.max(0, (deck + P.tempo) / 2 - cols.reduce((s, c) => s + c.extraCnt, 0) * 0.5);
+  let left = Math.floor(budgetF);
+  const frac = budgetF - left;
+  const bestStep = (maxSt) => {
     let bi = -1, bg = 0, bstep = 1;
     for (let c = 0; c < C; c++) {
       const o = cols[c].opts; const cur = o[k[c]] === -Infinity ? 0 : o[k[c]];
       // смотрим на 1..3 карты вперёд (открытие масти окупается не сразу)
-      for (let st = 1; st <= 3 && k[c] + st < o.length && st <= left; st++) {
+      for (let st = 1; st <= 3 && k[c] + st < o.length && st <= maxSt; st++) {
         const nv = o[k[c] + st];
         if (nv === -Infinity) continue;
         const g = (nv - cur) / st;
         if (g > bg) { bg = g; bi = c; bstep = st; }
       }
     }
+    return { bi, bg, bstep };
+  };
+  while (left > 0) {
+    const { bi, bstep } = bestStep(left);
     if (bi < 0) break;
     const o = cols[bi].opts; const cur = o[k[bi]] === -Infinity ? 0 : o[k[bi]];
     total += o[k[bi] + bstep] - cur; k[bi] += bstep; left -= bstep;
   }
+  // неполный последний ход засчитываем частично
+  if (frac > 0) { const { bi, bg } = bestStep(1); if (bi >= 0) total += bg * frac * P.fracW; }
 
   // Что соперник сможет забрать с верха стопок
   for (let c = 0; c < C; c++) {
@@ -141,7 +156,7 @@ function drawValue(ctx, hand, myExp, discard, deck, unseen, from) {
   const top = pile[pile.length - 1];
   const d2 = discard.map((p, i) => (i === from ? p.slice(0, -1) : p));
   const ctx2 = { ...ctx, myKnown: [...ctx.myKnown, top] };
-  return evaluate(ctx2, [...hand, top], myExp, d2, deck, unseen) - 1; // со стола берём только с явной выгодой
+  return evaluate(ctx2, [...hand, top], myExp, d2, deck, unseen) - ctx.P.drawBias; // со стола берём только с явной выгодой
 }
 
 function bestDraw(ctx, hand, myExp, discard, deck, justDiscarded) {
@@ -155,7 +170,7 @@ function bestDraw(ctx, hand, myExp, discard, deck, justDiscarded) {
   return best;
 }
 
-export function botAction(st, seat, P = DEFAULT_P) {
+export function botAction(st, seat, P = DEFAULT_P, rnd = Math.random) {
   const known = st.known || [[], []];
   const ctx = { st, seat, P, oppExp: st.exp[1 - seat], oppKnown: known[1 - seat], myKnown: known[seat] };
   const myExp = st.exp[seat];
@@ -164,19 +179,26 @@ export function botAction(st, seat, P = DEFAULT_P) {
   }
   const hand = st.hands[seat];
   let best = null;
+  const all = [];
   for (const card of hand) {
     const r = cardRoute(card);
     const rest = hand.filter((x) => x !== card);
     if (canPlayToExp(myExp[r], card)) {
       const exp2 = myExp.map((col, i) => (i === r ? [...col, card] : col));
       const v = bestDraw(ctx, rest, exp2, st.discard, st.deck.length, null).v + 0.5;
-      if (!best || v > best.v) best = { v, action: { type: 'play', card } };
+      all.push({ v, action: { type: 'play', card } });
+      if (!best || v > best.v) best = all[all.length - 1];
     }
     const d2 = st.discard.map((p, i) => (i === r ? [...p, card] : p));
-    const v = bestDraw(ctx, rest, myExp, d2, st.deck.length, r).v;
-    if (!best || v > best.v) best = { v, action: { type: 'discard', card } };
+    let v = bestDraw(ctx, rest, myExp, d2, st.deck.length, r).v;
+    // Под конец лучше выложить что-нибудь, чем дать сопернику карту со стола для затягивания
+    if (st.deck.length <= P.stallDeck && ctx.oppExp.some((col) => col.length && maxNum(col) < 10)) v -= P.stallPen;
+    all.push({ v, action: { type: 'discard', card } });
+    if (!best || v > best.v) best = all[all.length - 1];
   }
-  return best.action;
+  // Из почти равных ходов выбираем случайно, чтобы по ходам нельзя было угадать руку
+  const close = all.filter((x) => x.v >= best.v - P.mix);
+  return close[Math.floor(rnd() * close.length)].action;
 }
 
 // Случайный игрок для проверки силы бота
