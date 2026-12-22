@@ -68,6 +68,13 @@ function supabaseBackend() {
     },
     async signOut() { await sb.auth.signOut(); },
 
+    // Запись партии с ботом для разбора ходов (тихо, если таблицы ещё нет)
+    async saveBotLog(id, name, state) {
+      const { data: u } = await sb.auth.getUser();
+      if (!u || !u.user) return;
+      await sb.from('bot_logs').upsert({ id, user_id: u.user.id, name, state, updated_at: new Date().toISOString() });
+    },
+
     async createGame(name, state) {
       for (let i = 0; i < 5; i++) {
         const { data: u } = await sb.auth.getUser();

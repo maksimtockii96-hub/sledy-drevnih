@@ -368,14 +368,25 @@ let botTimer = null;
 const botKey = () => 'botGame:' + user.id;
 function loadBotGame() { try { return JSON.parse(localStorage.getItem(botKey()) || 'null'); } catch { return null; } }
 function saveBotGame(g) { try { localStorage.setItem(botKey(), JSON.stringify(g)); } catch { /* место кончилось */ } }
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
+// Копия партии с ботом уходит на сервер, чтобы потом разобрать ходы
+let botLogTimer = null;
+function logBotGame(g, now) {
+  if (!g || !g.bot || !api.saveBotLog) return;
+  clearTimeout(botLogTimer);
+  const send = () => { api.saveBotLog(g.logId, user.name, g.state).catch(() => {}); };
+  if (now) send(); else botLogTimer = setTimeout(send, 4000);
+}
 
 function openBotGame(fresh) {
   stopGame();
   let g = fresh ? null : loadBotGame();
   if (!g) {
-    g = { id: 'bot', bot: true, code: '', host: user.id, guest: 'bot', host_name: user.name, guest_name: BOT_NAME, state: newMatch(null), version: 0 };
+    g = { id: 'bot', bot: true, code: '', host: user.id, guest: 'bot', host_name: user.name, guest_name: BOT_NAME, state: newMatch(null), version: 0, logId: uuid() };
     saveBotGame(g);
   }
+  if (!g.logId) { g.logId = uuid(); saveBotGame(g); }
+  logBotGame(g, true);
   game = g; seat = 0;
   syncTurnClock();
   render();
@@ -465,6 +476,7 @@ async function commit(newState) {
     const prev = game;
     game = { ...game, state: newState, version: game.version + 1 };
     saveBotGame(game);
+    logBotGame(game, newState.phase !== 'play');
     react(prev.state, newState, prev.guest, prev.guest);
     syncTurnClock();
     const myTurn = newState.phase === 'play' && newState.turn === seat;
