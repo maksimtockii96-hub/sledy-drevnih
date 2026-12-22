@@ -290,7 +290,7 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .radio-btn.peer:not(.on) { color: #7dffa0; box-shadow: 0 0 0 2px rgba(125,255,160,.5); animation: radioPulse 1s ease-in-out infinite; }
 @keyframes radioPulse { 50% { box-shadow: 0 0 0 5px rgba(125,255,160,.15); } }
 .radio-live { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 8px;
-  background: rgba(10,30,16,.92); color: #c9ffd8; border: 2px solid #2fbf57; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 15px; pointer-events: none; box-shadow: 0 4px 18px rgba(0,0,0,.4); }
+  background: rgba(10,30,16,.92); color: #c9ffd8; border: 2px solid #2fbf57; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 15px; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 18px rgba(0,0,0,.4); }
 .radio-live.me { background: #1f8f3f; color: #fff; }
 .radio-live .rl-icon { animation: radioBlink .8s ease-in-out infinite; }
 @keyframes radioBlink { 50% { opacity: .35; } }
