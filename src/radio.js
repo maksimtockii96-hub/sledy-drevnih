@@ -5,6 +5,16 @@ const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:1
 let extraIce = [];       // сервер-посредник (TURN), если настроен
 let getIce = null;
 let gotAnswer = false;
+let retryTimer = null, retryN = 0;
+// Голос только через посредника, когда он настроен: тогда устройства не узнают адреса друг друга
+const pcConfig = () => (extraIce.length ? { iceServers: extraIce, iceTransportPolicy: 'relay' } : { iceServers: iceServers() });
+// Связь пропала или не установилась, а рация включена: пробуем снова, всё реже
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  if (!talking || !stream) return;
+  const wait = Math.min(20000, 3000 * Math.pow(1.6, retryN++));
+  retryTimer = setTimeout(() => { if (talking && stream && radio.status !== 'ok') connectOut(); }, wait);
+}
 const iceServers = () => [...ICE, ...extraIce];
 async function loadIce() { if (!getIce) return; try { const x = await getIce(); if (Array.isArray(x)) extraIce = x; } catch {} }
 
@@ -41,7 +51,7 @@ export const radio = {
   },
   stop() {
     talking = wantTalk = false; radio.talking = radio.peerTalking = false; radio.status = '';
-    clearTimeout(connectTimer);
+    clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0;
     for (const pc of [outPc, inPc]) if (pc) try { pc.close(); } catch {}
     outPc = inPc = null;
     if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -62,7 +72,7 @@ export const radio = {
     if (!outPc || radio.status === 'fail' || ['failed', 'closed', 'disconnected'].includes(outPc.connectionState)) connectOut();
   },
   wanted() { return wantTalk; },
-  release() { wantTalk = false; setTalk(false); if (radio.status === 'fail') warned = false; },
+  release() { clearTimeout(retryTimer); retryN = 0; wantTalk = false; setTalk(false); if (radio.status === 'fail') warned = false; },
   // Сигнал от второго игрока
   async signal(p) {
     if (!p || p.from === me) return;
@@ -72,7 +82,7 @@ export const radio = {
       if (p.t === 'offer') {
         if (inPc) try { inPc.close(); } catch {}
         pending.in = [];
-        inPc = new RTCPeerConnection({ iceServers: iceServers() });
+        inPc = new RTCPeerConnection(pcConfig());
         inPc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'out', c: e.candidate, from: me });
         inPc.ontrack = (e) => {
           if (!audioEl) { audioEl = document.createElement('audio'); audioEl.autoplay = true; audioEl.setAttribute('playsinline', ''); document.body.append(audioEl); }
@@ -116,14 +126,20 @@ async function connectOut() {
   radio.status = 'connecting'; onState('status');
   pending.out = []; gotAnswer = false;
   if (!extraIce.length) await loadIce();
-  const pc = new RTCPeerConnection({ iceServers: iceServers() });
+  const pc = new RTCPeerConnection(pcConfig());
   outPc = pc;
   stream.getAudioTracks().forEach((t) => pc.addTrack(t, stream));
   pc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'in', c: e.candidate, from: me });
   pc.onconnectionstatechange = () => {
     if (pc !== outPc) return;
-    if (pc.connectionState === 'connected') { clearTimeout(connectTimer); radio.status = 'ok'; warned = false; onState('status'); }
-    if (pc.connectionState === 'failed') { clearTimeout(connectTimer); radio.status = 'fail'; onState('status'); noLink(); }
+    if (pc.connectionState === 'connected') { clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0; radio.status = 'ok'; warned = false; onState('status'); }
+    if (pc.connectionState === 'failed') { clearTimeout(connectTimer); radio.status = 'fail'; onState('status'); noLink(); scheduleRetry(); }
+    if (pc.connectionState === 'disconnected') {
+      // короткий обрыв часто проходит сам; если нет — переподключаемся
+      radio.status = 'connecting'; onState('status');
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { if (pc === outPc && pc.connectionState !== 'connected' && talking) connectOut(); }, 4000);
+    }
   };
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
@@ -131,7 +147,7 @@ async function connectOut() {
   clearTimeout(connectTimer);
   connectTimer = setTimeout(() => {
     if (pc !== outPc || pc.connectionState === 'connected') return;
-    radio.status = 'fail'; onState('status'); noLink();
+    radio.status = 'fail'; onState('status'); noLink(); scheduleRetry();
   }, 10000);
 }
 
