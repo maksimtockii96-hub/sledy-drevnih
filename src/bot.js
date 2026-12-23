@@ -2,7 +2,7 @@
 // свою руку, все выложенные экспедиции, стопки сброса, число карт в колоде
 // и карты, которые соперник у всех на глазах забрал со стола.
 // Руку соперника и порядок колоды он не знает.
-import { ROUTES, cardRoute, cardValue, isWager, canPlayToExp } from './rules.js';
+import { ROUTES, cardRoute, cardValue, isWager, canPlayToExp, applyAction, scorePlayer } from './rules.js';
 
 const ALL = [...Array(ROUTES.length * 12).keys()];
 const C = ROUTES.length;
@@ -23,6 +23,8 @@ export const DEFAULT_P = {
   drawBias: 4,       // со стола берём только с явной выгодой
   stallPen: 1.5,       // в конце раунда каждый сброс даёт сопернику карту, чтобы тянуть время
   stallDeck: 8,      // с какого остатка колоды это учитывать
+  hotConst: 3,       // цена любой карты, которую соперник может приложить к своей масти
+  coldConst: 1,      // цена мелкой карты в нетронутой масти (с неё удобно начинать)
   mix: 0.4,          // насколько близкие по силе ходы считаем равными
 };
 
@@ -135,6 +137,8 @@ function evaluate(ctx, hand, myExp, discard, deck, unseen) {
       const kf = hot ? P.feed : (deck > 12 ? P.feedCold : 0) + P.coldEarly * early * free * 2;
       // крупная карта в нетронутой масти — подарок: соперник может зайти в масть почти без риска
       total -= v * (1 + oW) * kf * (hot ? 1 : (v >= 6 ? 1 + (v - 5) / 5 : 0.6));
+      // даже мелкая карта полезна сопернику: продолжает его масть или даёт начать новую
+      total -= hot ? P.hotConst * (1 + oW) * (deck > 4 ? 1 : 0.3) : P.coldConst * early * free * 2;
     }
   }
   // Не гоняем по кругу карту, которую сами взяли со стола
@@ -145,6 +149,7 @@ function evaluate(ctx, hand, myExp, discard, deck, unseen) {
 function drawValue(ctx, hand, myExp, discard, deck, unseen, from) {
   if (from === 'deck') {
     if (!deck) return -Infinity;
+    if (ctx.P.fast) return evaluate(ctx, hand, myExp, discard, deck - 1, unseen);
     const sample = unseen.length > 20 ? unseen.filter((_, i) => i % Math.ceil(unseen.length / 20) === 0) : unseen;
     if (!sample.length) return evaluate(ctx, hand, myExp, discard, deck - 1, unseen);
     let s = 0;
@@ -196,6 +201,7 @@ export function botAction(st, seat, P = DEFAULT_P, rnd = Math.random) {
     all.push({ v, action: { type: 'discard', card } });
     if (!best || v > best.v) best = all[all.length - 1];
   }
+  if (P.list) return all.sort((a, b) => b.v - a.v);
   // Из почти равных ходов выбираем случайно, чтобы по ходам нельзя было угадать руку
   const close = all.filter((x) => x.v >= best.v - P.mix);
   return close[Math.floor(rnd() * close.length)].action;
@@ -211,4 +217,63 @@ export function randomAction(st, seat, rnd = Math.random) {
   const playable = hand.filter((c) => canPlayToExp(st.exp[seat][cardRoute(c)], c));
   if (playable.length && rnd() < 0.5) return { type: 'play', card: playable[Math.floor(rnd() * playable.length)] };
   return { type: 'discard', card: hand[Math.floor(rnd() * hand.length)] };
+}
+
+// ---------- Просчёт вперёд ----------
+// Бот много раз разыгрывает раунд до конца при разных вариантах того, что ему не видно
+// (рука соперника и порядок колоды подбираются случайно из невидимых карт — подглядывания нет).
+// Ход меняется, только если просчёт надёжно показывает, что другой вариант лучше.
+const FAST = { ...DEFAULT_P, fast: true, mix: 0 };
+function shuffleIn(a, rnd) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function determinize(st, seat, rnd) {
+  const opp = 1 - seat;
+  const known = (st.known || [[], []])[opp].filter((c) => st.hands[opp].includes(c));
+  const seen = new Set([...st.hands[seat], ...known]);
+  for (const p of [0, 1]) for (const col of st.exp[p]) for (const c of col) seen.add(c);
+  for (const pile of st.discard) for (const c of pile) seen.add(c);
+  const pool = shuffleIn(ALL.filter((c) => !seen.has(c)), rnd);
+  const need = st.hands[opp].length - known.length;
+  const s = structuredClone(st);
+  s.hands[opp] = [...known, ...pool.slice(0, need)];
+  s.deck = pool.slice(need, need + st.deck.length);
+  return s;
+}
+function rollout(s, seat, rnd) {
+  let guard = 0;
+  while (s.phase === 'play' && guard++ < 300) s = applyAction(s, s.turn, botAction(s, s.turn, FAST, rnd));
+  return scorePlayer(s.exp[seat]).total - scorePlayer(s.exp[1 - seat]).total;
+}
+function* thinkGen(st, seat, opt) {
+  const rnd = opt.rnd || Math.random;
+  const N = opt.n || 24, margin = opt.margin ?? 3, z = opt.z ?? 2, budget = opt.ms ?? 2500;
+  if (st.step === 'draw') return botAction(st, seat, DEFAULT_P, rnd);
+  const all = botAction(st, seat, { ...DEFAULT_P, list: true });
+  const cands = all.filter((x) => x.v >= all[0].v - margin).slice(0, opt.k || 4);
+  if (cands.length === 1 || st.deck.length <= 1) return botAction(st, seat, DEFAULT_P, rnd);
+  const diffs = cands.map(() => []);
+  const t0 = Date.now();
+  for (let it = 0; it < N; it++) {
+    const base = determinize(st, seat, rnd);
+    const res = cands.map((c) => { let s = applyAction(base, seat, c.action); if (s.phase === 'play') s = applyAction(s, seat, botAction(s, seat, FAST, rnd)); return rollout(s, seat, rnd); });
+    for (let i = 1; i < cands.length; i++) diffs[i].push(res[i] - res[0]);
+    if (Date.now() - t0 > budget && it >= 8) break;
+    yield;
+  }
+  let bi = 0, bm = 0;
+  for (let i = 1; i < cands.length; i++) {
+    const d = diffs[i], m = d.reduce((a, b) => a + b, 0) / d.length;
+    const sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, d.length - 1));
+    if (m > Math.max(1, z * sd / Math.sqrt(d.length)) && m > bm) { bm = m; bi = i; }
+  }
+  return bi === 0 ? botAction(st, seat, DEFAULT_P, rnd) : cands[bi].action;
+}
+// Асинхронно, чтобы экран не замирал, пока бот думает
+export async function thinkAction(st, seat, opt = {}) {
+  const g = thinkGen(st, seat, opt);
+  for (;;) { const r = g.next(); if (r.done) return r.value; await new Promise((res) => setTimeout(res, 0)); }
+}
+// То же сразу — для проверок
+export function thinkActionSync(st, seat, opt = {}) {
+  const g = thinkGen(st, seat, opt);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
 }

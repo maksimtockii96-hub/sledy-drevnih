@@ -6,7 +6,7 @@ import { createBackend } from './net.js';
 import { injectCardArt } from './art.js';
 import { sfx, isMuted, setMuted } from './sound.js';
 import { chat } from './chat.js';
-import { botAction } from './bot.js';
+import { botAction, thinkAction } from './bot.js';
 import { radio } from './radio.js';
 
 injectCardArt(ROUTES);
@@ -415,14 +415,18 @@ function scheduleBot() {
   const st = game.state;
   if (st.phase !== 'play' || st.turn !== 1) return;
   const delay = st.step === 'play' ? 900 + Math.random() * 900 : 600 + Math.random() * 600;
-  botTimer = setTimeout(() => {
-    if (!game || !game.bot || game.state.turn !== 1 || game.state.phase !== 'play') return;
+  const g0 = game, t0 = Date.now();
+  botTimer = setTimeout(async () => {
+    if (!game || game !== g0 || !game.bot || game.state.turn !== 1 || game.state.phase !== 'play') return;
     try {
-      const a = botAction(game.state, 1);
-      const ns = applyAction(game.state, 1, a);
+      const st0 = game.state;
+      // Бот думает: просчитывает раунд вперёд (только по тому, что видно ему самому)
+      const a = st0.step === 'play' ? await thinkAction(st0, 1, { ms: 1500 }) : botAction(st0, 1);
+      if (!game || game !== g0 || game.state !== st0) return;
+      const ns = applyAction(st0, 1, a);
       commit(ns);
     } catch (ex) { console.error(ex); }
-  }, delay);
+  }, Math.max(0, delay - 700));
 }
 
 // ---------- Игра ----------
