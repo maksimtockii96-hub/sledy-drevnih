@@ -1,13 +1,18 @@
 // Рация: держишь кнопку — друг слышит сразу. Голос идёт напрямую между телефонами (WebRTC),
 // договариваются они через тот же канал игры. Звук в одну сторону: у каждого свой «передатчик».
 import { CONFIG } from './config.js';
+import { startSend, stopSend, sending, receive, wakeAudio } from './relay.js';
+// Сколько ждать прямого соединения, прежде чем пустить голос через сервер
+const DIRECT_WAIT = 6000;
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, ...(CONFIG.turn || [])];
 let extraIce = [];       // сервер-посредник (TURN), если настроен
 let getIce = null;
 let gotAnswer = false;
 let retryTimer = null, retryN = 0;
 // Голос только через посредника, когда он настроен: тогда устройства не узнают адреса друг друга
-const pcConfig = () => (extraIce.length ? { iceServers: extraIce, iceTransportPolicy: 'relay' } : { iceServers: iceServers() });
+// ?forceRelay — для проверки: прямое соединение заведомо не поднимется
+const FORCE_RELAY = typeof location !== 'undefined' && /forceRelay/.test(location.search);
+const pcConfig = () => FORCE_RELAY ? { iceServers: [], iceTransportPolicy: 'relay' } : (extraIce.length ? { iceServers: extraIce, iceTransportPolicy: 'relay' } : { iceServers: iceServers() });
 // Связь пропала или не установилась, а рация включена: пробуем снова, всё реже
 function scheduleRetry() {
   clearTimeout(retryTimer);
@@ -48,7 +53,7 @@ export const radio = {
   peerTalking: false,   // друг сейчас говорит
   status: '',           // '', 'connecting', 'ok'
   init(userId, signal, stateCb, iceFn) {
-    radio.stop(); me = userId; onState = stateCb || (() => {});
+    radio.stop(); me = userId; onState = stateCb || (() => {}); wakeAudio();
     getIce = iceFn || null; loadIce();
     // описания соединения превращаем в обычные объекты, иначе их не переслать
     send = signal ? (p) => signal(JSON.parse(JSON.stringify(p))) : null;
@@ -57,7 +62,7 @@ export const radio = {
   },
   stop() {
     talking = wantTalk = false; radio.talking = radio.peerTalking = false; radio.status = '';
-    clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0;
+    clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0; dropRelay();
     for (const pc of [outPc, inPc]) if (pc) try { pc.close(); } catch {}
     outPc = inPc = null;
     if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -75,15 +80,17 @@ export const radio = {
     }
     if (!wantTalk) return; // уже отпустил, пока спрашивали микрофон
     setTalk(true);
+    if (radio.status === 'fail' && outPc) useRelay();
     if (!outPc || radio.status === 'fail' || ['failed', 'closed', 'disconnected'].includes(outPc.connectionState)) connectOut();
   },
   wanted() { return wantTalk; },
-  release() { clearTimeout(retryTimer); retryN = 0; wantTalk = false; setTalk(false); if (radio.status === 'fail') warned = false; },
+  release() { clearTimeout(retryTimer); retryN = 0; wantTalk = false; setTalk(false); dropRelay(); if (radio.status === 'relay') radio.status = 'fail'; if (radio.status === 'fail') warned = false; },
   // Сигнал от второго игрока
   async signal(p) {
     if (!p || p.from === me) return;
     try {
       if (p.t === 'hello') { if (talking && stream) connectOut(); return; }
+      if (p.t === 'au') { receive(p); return; }
       if (p.t === 'ptt') { radio.peerTalking = !!p.on; onState('peer'); return; }
       if (p.t === 'offer') {
         if (inPc) try { inPc.close(); } catch {}
@@ -129,10 +136,18 @@ function setTalk(on) {
 }
 
 function fail(text) { onState('error', text); }
+function useRelay() {
+  if (!talking || !stream || !send) return;
+  const was = sending();
+  startSend(stream, (p) => send && send({ ...p, from: me }));
+  if (!sending()) return;
+  if (!was || radio.status !== 'relay') { radio.status = 'relay'; onState('status'); }
+}
+function dropRelay() { if (sending()) stopSend(); }
 
 async function connectOut() {
   if (outPc) try { outPc.close(); } catch {}
-  radio.status = 'connecting'; onState('status');
+  if (!sending()) { radio.status = 'connecting'; onState('status'); }
   pending.out = []; gotAnswer = false;
   const id = outId = newId();
   if (!extraIce.length) await loadIce();
@@ -143,11 +158,11 @@ async function connectOut() {
   pc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'in', c: e.candidate, from: me, id });
   pc.onconnectionstatechange = () => {
     if (pc !== outPc) return;
-    if (pc.connectionState === 'connected') { clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0; radio.status = 'ok'; warned = false; onState('status'); }
-    if (pc.connectionState === 'failed') { clearTimeout(connectTimer); radio.status = 'fail'; onState('status'); noLink(); scheduleRetry(); }
+    if (pc.connectionState === 'connected') { clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0; dropRelay(); radio.status = 'ok'; warned = false; onState('status'); }
+    if (pc.connectionState === 'failed') { clearTimeout(connectTimer); radio.status = 'fail'; useRelay(); if (radio.status !== 'relay') { onState('status'); noLink(); } scheduleRetry(); }
     if (pc.connectionState === 'disconnected') {
       // короткий обрыв часто проходит сам; если нет — переподключаемся
-      radio.status = 'connecting'; onState('status');
+      if (!sending()) { radio.status = 'connecting'; onState('status'); }
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => { if (pc === outPc && pc.connectionState !== 'connected' && talking) connectOut(); }, 4000);
     }
@@ -159,8 +174,8 @@ async function connectOut() {
   clearTimeout(connectTimer);
   connectTimer = setTimeout(() => {
     if (pc !== outPc || pc.connectionState === 'connected') return;
-    radio.status = 'fail'; onState('status'); noLink(); scheduleRetry();
-  }, 10000);
+    radio.status = 'fail'; useRelay(); if (radio.status !== 'relay') { onState('status'); noLink(); } scheduleRetry();
+  }, DIRECT_WAIT);
 }
 
 function noLink() {
