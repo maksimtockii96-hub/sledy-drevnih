@@ -317,6 +317,8 @@ async function renderHome() {
 
 // ---------- Статистика ----------
 let statPeriod = 'week', statOffset = 0, statRows = null;
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+let statFrom = isoDay(new Date(Date.now() - 6 * 864e5)), statTo = isoDay(new Date());
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const MON_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 function statRange() {
@@ -335,6 +337,11 @@ function statRange() {
     const d = new Date(now.getFullYear(), now.getMonth() - statOffset, 1);
     const e = new Date(d.getFullYear(), d.getMonth() + 1, 1);
     return { from: d, to: e, label: `${MONTHS[d.getMonth()]} ${d.getFullYear()}` };
+  }
+  if (statPeriod === 'custom') {
+    const [a, b] = [statFrom, statTo].sort();
+    const d = new Date(a + 'T00:00'), e = new Date(b + 'T00:00'); e.setDate(e.getDate() + 1);
+    return { from: d, to: e, label: '' };
   }
   return { from: null, to: null, label: 'За всё время' };
 }
@@ -380,7 +387,10 @@ async function renderStats() {
       h('button', { class: 'icon-btn', onclick: () => { location.hash = '#/'; }, 'aria-label': 'Назад' }, '←'),
       h('div', { class: 'brand' }, '📊 Статистика'),
       h('div', null)),
-    h('div', { class: 'seg-row' }, tab('week', 'Неделя'), tab('month', 'Месяц'), tab('all', 'Всё время')),
+    h('div', { class: 'seg-row' }, tab('week', 'Неделя'), tab('month', 'Месяц'), tab('custom', 'Даты'), tab('all', 'Всё')),
+    statPeriod === 'custom' ? h('div', { class: 'period-row dates' },
+      h('label', null, 'с ', h('input', { type: 'date', value: statFrom, max: isoDay(new Date()), onchange: (e) => { if (e.target.value) { statFrom = e.target.value; renderStats(); } } })),
+      h('label', null, 'по ', h('input', { type: 'date', value: statTo, max: isoDay(new Date()), onchange: (e) => { if (e.target.value) { statTo = e.target.value; renderStats(); } } }))) :
     h('div', { class: 'period-row' },
       statPeriod !== 'all' ? h('button', { class: 'icon-btn', onclick: () => { statOffset++; renderStats(); }, 'aria-label': 'Раньше' }, '‹') : h('span'),
       h('div', { class: 'period-label' }, rg.label),

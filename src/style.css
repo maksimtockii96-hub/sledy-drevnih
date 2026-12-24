@@ -340,3 +340,7 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .hl span { font-size: 11px; color: var(--muted); }
 .hl-streak { text-align: center; font-weight: 600; }
 .stat-table small.muted { color: var(--muted); font-size: 12px; font-weight: 400; }
+.seg { padding: 8px 12px; }
+.period-row.dates { justify-content: center; gap: 10px; color: #e8dcc4; font-weight: 600; flex-wrap: wrap; }
+.period-row.dates input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1.5px solid #cdb994; background: rgba(0,0,0,.25); color: #e8dcc4; color-scheme: dark; }
+.period-row.dates label { display: inline-flex; align-items: center; gap: 6px; }
