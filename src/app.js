@@ -150,7 +150,14 @@ function h(tag, attrs, ...kids) {
   }
   return el;
 }
-const mount = (...nodes) => { document.body.classList.toggle('in-game', !!(nodes[0] && nodes[0].classList && nodes[0].classList.contains('game'))); $app.replaceChildren(...nodes); };
+// Экран перерисовывается целиком (таймер, ходы, чат), поэтому прокрутку открытого окна сохраняем
+const modalKey = (m) => m && (m.className + '|' + (m.querySelector('h2')?.textContent || ''));
+const mount = (...nodes) => {
+  document.body.classList.toggle('in-game', !!(nodes[0] && nodes[0].classList && nodes[0].classList.contains('game')));
+  const old = $app.querySelector('.modal'), key = modalKey(old), top = old ? old.scrollTop : 0;
+  $app.replaceChildren(...nodes);
+  if (top) { const m = $app.querySelector('.modal'); if (m && modalKey(m) === key) m.scrollTop = top; }
+};
 
 function toast(msg) {
   flash = msg;
