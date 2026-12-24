@@ -346,7 +346,7 @@ function statSummary(rows) {
     const oppId = r.kind === 'bot' ? 'bot' : (mine === 0 ? r.p2 : r.p1) || '?';
     const oppName = mine === 0 ? r.p2_name : r.p1_name;
     let g = groups.get(oppId);
-    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at });
+    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at, bestMatch: [null, null], bigWin: [0, 0], streak: null, streakN: 0, streakDone: false });
     for (const rs of r.rounds || []) {
       const a = rs[mine], b = rs[1 - mine];
       g.rounds++; g.pts[0] += a; g.pts[1] += b;
@@ -358,10 +358,17 @@ function statSummary(rows) {
       g.played++;
       const a = mine === 0 ? r.score1 : r.score2, b = mine === 0 ? r.score2 : r.score1;
       if (a > b) g.w[0]++; else if (b > a) g.w[1]++; else g.draw++;
+      g.bestMatch[0] = g.bestMatch[0] === null ? a : Math.max(g.bestMatch[0], a);
+      g.bestMatch[1] = g.bestMatch[1] === null ? b : Math.max(g.bestMatch[1], b);
+      if (a > b) g.bigWin[0] = Math.max(g.bigWin[0], a - b); else if (b > a) g.bigWin[1] = Math.max(g.bigWin[1], b - a);
+      // серия: матчи идут от новых к старым, считаем подряд одинаковые итоги
+      const res = a > b ? 'w' : b > a ? 'l' : 'd';
+      if (!g.streakDone) { if (g.streak === null || g.streak === res) { g.streak = res; g.streakN++; } else g.streakDone = true; }
     }
   }
   return [...groups.values()].sort((x, y) => (x.bot - y.bot) || y.last.localeCompare(x.last));
 }
+function plural(n, one, few, many) { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
 function fmtDay(iso) { const d = new Date(iso); return `${d.getDate()} ${MON_SHORT[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
 async function renderStats() {
   const body = h('div', { class: 'stats-body' }, h('div', { class: 'hint' }, 'Загрузка…'));
@@ -398,7 +405,20 @@ async function renderStats() {
       h('div', { class: 'stat-title' }, `${me} — ${g.name || 'соперник'}`),
       h('div', { class: 'stat-big' },
         h('span', { class: lead === 'me' ? 'win' : '' }, String(g.w[0])), ' : ', h('span', { class: lead === 'op' ? 'win' : '' }, String(g.w[1]))),
-      h('div', { class: 'stat-sub' }, `Побед в матчах · сыграно матчей: ${g.played}` + (g.draw ? `, ничьих: ${g.draw}` : '')),
+      h('div', { class: 'stat-sub' }, `Победы в матчах · сыграно матчей: ${g.played}` + (g.draw ? `, ничьих: ${g.draw}` : '')),
+      g.played ? h('div', { class: 'stat-hl' },
+        h('div', { class: 'hl-lead' }, g.w[0] === g.w[1] ? 'Пока поровну' : `${g.w[0] > g.w[1] ? me : g.name} впереди на ${Math.abs(g.w[0] - g.w[1])} ${plural(Math.abs(g.w[0] - g.w[1]), 'победу', 'победы', 'побед')}`),
+        h('div', { class: 'hl-grid' },
+          h('div', { class: 'hl' }, h('b', null, String(g.w[0])), h('span', null, plural(g.w[0], 'победа', 'победы', 'побед'))),
+          h('div', { class: 'hl' }, h('b', null, String(g.w[1])), h('span', null, plural(g.w[1], 'поражение', 'поражения', 'поражений'))),
+          h('div', { class: 'hl' }, h('b', null, String(g.draw)), h('span', null, plural(g.draw, 'ничья', 'ничьи', 'ничьих'))),
+          h('div', { class: 'hl' }, h('b', null, g.played ? Math.round(100 * g.w[0] / g.played) + '%' : '—'), h('span', null, 'твоих побед'))),
+        h('table', { class: 'score-table stat-table' },
+          h('thead', null, h('tr', null, h('th', null, 'Рекорды'), h('th', null, me), h('th', null, g.name || ''))),
+          h('tbody', null,
+            line('Лучший счёт за матч', g.bestMatch[0] ?? 0, g.bestMatch[1] ?? 0),
+            line('Самая крупная победа', g.bigWin[0], g.bigWin[1]))),
+        g.streakN >= 2 && g.streak !== 'd' ? h('div', { class: 'hl-streak' }, `🔥 ${g.streak === 'w' ? me : g.name} выигрывает ${g.streakN} ${plural(g.streakN, 'матч', 'матча', 'матчей')} подряд`) : null) : null,
       h('table', { class: 'score-table stat-table' },
         h('thead', null, h('tr', null, h('th', null, ''), h('th', null, me), h('th', null, g.name || ''))),
         h('tbody', null,

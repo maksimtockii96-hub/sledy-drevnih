@@ -332,3 +332,10 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .match-row { background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 9px 12px; }
 .match-row.won { border-color: var(--gold); }
 .mr-sub { color: #b9aa8e; font-size: 13px; margin-top: 2px; }
+.stat-hl { border-top: 1px solid rgba(0,0,0,.12); border-bottom: 1px solid rgba(0,0,0,.12); padding: 10px 0; margin: 4px 0 10px; display: flex; flex-direction: column; gap: 8px; }
+.hl-lead { text-align: center; font-weight: 700; color: #b5562c; }
+.hl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.hl { background: rgba(0,0,0,.06); border-radius: 10px; padding: 6px 2px; text-align: center; display: flex; flex-direction: column; }
+.hl b { font-size: 22px; }
+.hl span { font-size: 11px; color: var(--muted); }
+.hl-streak { text-align: center; font-weight: 600; }
