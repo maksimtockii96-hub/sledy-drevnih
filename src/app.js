@@ -299,6 +299,7 @@ async function renderHome() {
     ),
     h('h3', null, 'Мои партии'),
     list,
+    h('button', { class: 'btn stats-btn', onclick: () => { location.hash = '#/stats'; } }, '📊 Статистика'),
     h('button', { class: 'link', onclick: () => { modal = 'rules'; render(); } }, 'Правила игры'),
     flash ? h('div', { class: 'toast' }, flash) : null,
     modal === 'rules' ? rulesModal() : null,
@@ -307,10 +308,116 @@ async function renderHome() {
   try {
     const games = await api.listGames();
     const bg = loadBotGame();
+    if (bg) recordResult(bg);
     const items = games.map(gameItem);
     if (bg) items.unshift(botItem(bg));
     list.replaceChildren(...(items.length ? items : [h('div', { class: 'hint' }, 'Пока нет партий. Создайте игру и отправьте другу ссылку или сыграйте с ботом.')]));
   } catch (ex) { list.replaceChildren(h('div', { class: 'err' }, ex.message)); }
+}
+
+// ---------- Статистика ----------
+let statPeriod = 'week', statOffset = 0, statRows = null;
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+const MON_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+function statRange() {
+  const now = new Date();
+  if (statPeriod === 'week') {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7 * statOffset);
+    const e = new Date(d); e.setDate(e.getDate() + 7);
+    const last = new Date(e); last.setDate(last.getDate() - 1);
+    const label = d.getMonth() === last.getMonth()
+      ? `${d.getDate()}–${last.getDate()} ${MON_SHORT[d.getMonth()]}`
+      : `${d.getDate()} ${MON_SHORT[d.getMonth()]} – ${last.getDate()} ${MON_SHORT[last.getMonth()]}`;
+    return { from: d, to: e, label: statOffset === 0 ? 'Эта неделя · ' + label : label };
+  }
+  if (statPeriod === 'month') {
+    const d = new Date(now.getFullYear(), now.getMonth() - statOffset, 1);
+    const e = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    return { from: d, to: e, label: `${MONTHS[d.getMonth()]} ${d.getFullYear()}` };
+  }
+  return { from: null, to: null, label: 'За всё время' };
+}
+function statSummary(rows) {
+  // Смотрим со своей стороны: «я» и соперник, по каждому сопернику отдельно
+  const groups = new Map();
+  for (const r of rows) {
+    const mine = r.p1 === user.id ? 0 : 1;
+    const oppId = r.kind === 'bot' ? 'bot' : (mine === 0 ? r.p2 : r.p1) || '?';
+    const oppName = mine === 0 ? r.p2_name : r.p1_name;
+    let g = groups.get(oppId);
+    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at });
+    for (const rs of r.rounds || []) {
+      const a = rs[mine], b = rs[1 - mine];
+      g.rounds++; g.pts[0] += a; g.pts[1] += b;
+      if (a > b) g.rw[0]++; else if (b > a) g.rw[1]++;
+      g.best[0] = g.best[0] === null ? a : Math.max(g.best[0], a);
+      g.best[1] = g.best[1] === null ? b : Math.max(g.best[1], b);
+    }
+    if (r.finished) {
+      g.played++;
+      const a = mine === 0 ? r.score1 : r.score2, b = mine === 0 ? r.score2 : r.score1;
+      if (a > b) g.w[0]++; else if (b > a) g.w[1]++; else g.draw++;
+    }
+  }
+  return [...groups.values()].sort((x, y) => (x.bot - y.bot) || y.last.localeCompare(x.last));
+}
+function fmtDay(iso) { const d = new Date(iso); return `${d.getDate()} ${MON_SHORT[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+async function renderStats() {
+  const body = h('div', { class: 'stats-body' }, h('div', { class: 'hint' }, 'Загрузка…'));
+  const tab = (k, t) => h('button', { class: 'seg' + (statPeriod === k ? ' on' : ''), onclick: () => { statPeriod = k; statOffset = 0; renderStats(); } }, t);
+  const rg = statRange();
+  mount(h('div', { class: 'screen' },
+    h('header', { class: 'topbar' },
+      h('button', { class: 'icon-btn', onclick: () => { location.hash = '#/'; }, 'aria-label': 'Назад' }, '←'),
+      h('div', { class: 'brand' }, '📊 Статистика'),
+      h('div', null)),
+    h('div', { class: 'seg-row' }, tab('week', 'Неделя'), tab('month', 'Месяц'), tab('all', 'Всё время')),
+    h('div', { class: 'period-row' },
+      statPeriod !== 'all' ? h('button', { class: 'icon-btn', onclick: () => { statOffset++; renderStats(); }, 'aria-label': 'Раньше' }, '‹') : h('span'),
+      h('div', { class: 'period-label' }, rg.label),
+      statPeriod !== 'all' && statOffset > 0 ? h('button', { class: 'icon-btn', onclick: () => { statOffset--; renderStats(); }, 'aria-label': 'Позже' }, '›') : h('span', { class: 'icon-sp' })),
+    body,
+  ));
+  try {
+    if (!statRows) statRows = await api.listResults();
+    else api.listResults().then((r) => { if (JSON.stringify(r) !== JSON.stringify(statRows)) { statRows = r; if (location.hash === '#/stats') renderStats(); } }).catch(() => {});
+  } catch (ex) {
+    body.replaceChildren(h('div', { class: 'err' }, /match_results|schema cache|does not exist/.test(ex.message) ? 'Статистика ещё не подключена на сервере.' : ex.message));
+    return;
+  }
+  const rows = statRows.filter((r) => !rg.from || (new Date(r.updated_at) >= rg.from && new Date(r.updated_at) < rg.to));
+  if (!rows.length) { body.replaceChildren(h('div', { class: 'hint' }, 'За этот период партий нет.')); return; }
+  const me = user.name;
+  const cards = statSummary(rows).map((g) => {
+    const lead = g.w[0] > g.w[1] ? 'me' : g.w[1] > g.w[0] ? 'op' : '';
+    const line = (t, a, b, hi = true) => h('tr', null, h('td', null, t),
+      h('td', { class: hi && a > b ? 'win' : '' }, String(a)), h('td', { class: hi && b > a ? 'win' : '' }, String(b)));
+    const avg = (x) => (g.rounds ? (x / g.rounds).toFixed(1).replace('.', ',') : '—');
+    return h('div', { class: 'stat-card' },
+      h('div', { class: 'stat-title' }, `${me} — ${g.name || 'соперник'}`),
+      h('div', { class: 'stat-big' },
+        h('span', { class: lead === 'me' ? 'win' : '' }, String(g.w[0])), ' : ', h('span', { class: lead === 'op' ? 'win' : '' }, String(g.w[1]))),
+      h('div', { class: 'stat-sub' }, `Побед в матчах · сыграно матчей: ${g.played}` + (g.draw ? `, ничьих: ${g.draw}` : '')),
+      h('table', { class: 'score-table stat-table' },
+        h('thead', null, h('tr', null, h('th', null, ''), h('th', null, me), h('th', null, g.name || ''))),
+        h('tbody', null,
+          line('Выиграно раундов', g.rw[0], g.rw[1]),
+          line('Очков всего', g.pts[0], g.pts[1]),
+          h('tr', null, h('td', null, 'В среднем за раунд'), h('td', null, avg(g.pts[0])), h('td', null, avg(g.pts[1]))),
+          line('Лучший раунд', g.best[0] ?? 0, g.best[1] ?? 0),
+          h('tr', null, h('td', null, 'Сыграно раундов'), h('td', { colspan: 2 }, String(g.rounds))))));
+  });
+  const list = rows.slice(0, 40).map((r) => {
+    const mine = r.p1 === user.id ? 0 : 1;
+    const a = mine === 0 ? r.score1 : r.score2, b = mine === 0 ? r.score2 : r.score1;
+    const opp = mine === 0 ? r.p2_name : r.p1_name;
+    const res = !r.finished ? 'не доигран' : a > b ? '🏆 победа' : a < b ? 'поражение' : 'ничья';
+    return h('div', { class: 'match-row' + (r.finished && a > b ? ' won' : '') },
+      h('div', { class: 'mr-main' }, h('b', null, `${a} : ${b}`), ' ', `против ${opp}`),
+      h('div', { class: 'mr-sub' }, `${fmtDay(r.updated_at)} · ${res}` + (r.finished ? '' : ` (${(r.rounds || []).length} из 3)`)));
+  });
+  body.replaceChildren(...cards, h('h3', null, 'Матчи'), h('div', { class: 'match-list' }, ...list));
 }
 
 function gameItem(g) {
@@ -370,6 +477,21 @@ const botKey = () => 'botGame:' + user.id;
 function loadBotGame() { try { return JSON.parse(localStorage.getItem(botKey()) || 'null'); } catch { return null; } }
 function saveBotGame(g) { try { localStorage.setItem(botKey(), JSON.stringify(g)); } catch { /* место кончилось */ } }
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
+// Статистика: после каждого раунда итоги матча уходят в таблицу результатов (повтор безопасен)
+const recorded = new Set();
+function recordResult(g) {
+  if (!g || !g.state || !api.recordMatch) return;
+  const st = g.state, rs = st.roundScores || [];
+  if (!rs.length || (st.phase !== 'roundEnd' && st.phase !== 'matchEnd')) return;
+  const key = `${g.bot ? g.logId : g.id}:${st.matchNo || 1}:${rs.length}`;
+  if (recorded.has(key)) return;
+  recorded.add(key);
+  const p = g.bot
+    ? api.recordBotMatch(g.logId, st.matchNo || 1, user.name, rs, st.phase === 'matchEnd')
+    : api.recordMatch(g.id);
+  p.catch(() => recorded.delete(key));
+}
+
 // Копия партии с ботом уходит на сервер, чтобы потом разобрать ходы
 let botLogTimer = null;
 function logBotGame(g, now) {
@@ -496,6 +618,7 @@ function setGame(row) {
     commit(newMatch(null));
   }
   const st = row.state;
+  recordResult(row);
   const myTurn = st.phase === 'play' && st.turn === seat;
   document.title = (myTurn ? '● Ваш ход · ' : '') + 'Следы древних';
   if (myTurn && prevTurn !== undefined && prevTurn !== seat && navigator.vibrate) { try { navigator.vibrate(60); } catch {} }
@@ -509,6 +632,7 @@ async function commit(newState) {
     game = { ...game, state: newState, version: game.version + 1 };
     saveBotGame(game);
     logBotGame(game, newState.phase !== 'play');
+    recordResult(game);
     react(prev.state, newState, prev.guest, prev.guest);
     syncTurnClock();
     const myTurn = newState.phase === 'play' && newState.turn === seat;
@@ -842,6 +966,7 @@ async function route() {
     catch (ex) { toast(ex.message); location.replace('#/'); }
     return;
   }
+  if (hash === '#/stats') { stopGame(); return renderStats(); }
   if (hash === '#/bot') { if (game && game.bot) return render(); return openBotGame(false); }
   if ((m = hash.match(/^#\/game\/([\w-]+)/))) return openGame(m[1]);
   if (hash.includes('access_token') || hash.includes('error')) {

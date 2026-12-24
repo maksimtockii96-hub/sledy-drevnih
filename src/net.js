@@ -167,6 +167,20 @@ function supabaseBackend() {
       turnCache = Array.isArray(j) ? j : (j.iceServers || []);
       return turnCache;
     },
+    // Статистика: итог партии с другом сервер берёт из самой партии
+    async recordMatch(gameId) {
+      const { error } = await sb.rpc('record_match', { p_game: gameId });
+      if (error) throw error;
+    },
+    async recordBotMatch(key, matchNo, name, rounds, finished) {
+      const { error } = await sb.rpc('record_bot_match', { p_key: key, p_match_no: matchNo, p_name: name, p_rounds: rounds, p_finished: finished });
+      if (error) throw error;
+    },
+    async listResults() {
+      const { data, error } = await sb.from('match_results').select().order('updated_at', { ascending: false }).limit(3000);
+      if (error) throw ruError(error);
+      return data || [];
+    },
     // Закрытый журнал ходов: игроки могут только дописывать, читать его нельзя
     async appendLog(id, hist, deals) {
       const { error } = await sb.rpc('append_game_log', { p_id: id, p_hist: hist, p_deals: deals });
@@ -190,6 +204,14 @@ function demoBackend() {
   let authCb = () => {};
   const me = () => JSON.parse(sessionStorage.getItem('demo-me') || 'null');
   const wait = () => new Promise((r) => setTimeout(r, 60));
+  const putResult = (r) => {
+    const list = load('results', []);
+    const now = new Date().toISOString();
+    const old = list.find((x) => x.game_key === r.game_key && x.match_no === r.match_no);
+    const row = { ...r, score1: r.rounds.reduce((a, x) => a + x[0], 0), score2: r.rounds.reduce((a, x) => a + x[1], 0), updated_at: now, started_at: old ? old.started_at : now };
+    if (old) Object.assign(old, row); else list.push(row);
+    save('results', list);
+  };
 
   return {
     kind: 'demo',
@@ -249,6 +271,18 @@ function demoBackend() {
     },
     async deleteGame(id) {
       const games = load('games', {}); delete games[id]; save('games', games);
+    },
+    async recordMatch(gameId) {
+      const g = load('games', {})[gameId]; if (!g || !g.guest) return;
+      const rs = g.state.roundScores || []; if (!rs.length) return;
+      putResult({ game_key: g.id, match_no: g.state.matchNo || 1, kind: 'friend', p1: g.host, p2: g.guest, p1_name: g.host_name, p2_name: g.guest_name, rounds: rs, finished: g.state.phase === 'matchEnd' });
+    },
+    async recordBotMatch(key, matchNo, name, rounds, finished) {
+      putResult({ game_key: key, match_no: matchNo, kind: 'bot', p1: me().id, p2: null, p1_name: name, p2_name: 'Следопыт 🤖', rounds, finished });
+    },
+    async listResults() {
+      const id = me().id;
+      return load('results', []).filter((r) => r.p1 === id || r.p2 === id).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     },
     subscribe(id, cb, onMsg, onTyping, onSignal) {
       const f = (g) => { if (g.rtc) { if (g.rtc.game_id === id && onSignal) onSignal(g.rtc.p); return; } if (g.typing) { if (g.typing.game_id === id && onTyping) onTyping(g.typing); return; } if (g.msg) { if (g.msg.game_id === id && onMsg) onMsg(g.msg, !!g.upd); return; } if (g.id === id) cb(g); };

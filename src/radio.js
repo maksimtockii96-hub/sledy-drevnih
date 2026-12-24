@@ -30,11 +30,17 @@ let wantTalk = false;
 let connectTimer = null;
 let warned = false;
 const pending = { in: [], out: [] };   // кандидаты, пришедшие раньше описания соединения
+// У каждой попытки связи свой номер: ответы и кандидаты от старых попыток не путаются с новой
+let outId = null, inId = null;
+const newId = () => Math.random().toString(36).slice(2, 10);
+// старые версии игры номер не присылают — их сигналы принимаем как раньше
+const matches = (p, id) => !p.id || p.id === id;
 async function flush(which) {
   const pc = which === 'in' ? inPc : outPc;
   if (!pc || !pc.remoteDescription) return;
   const list = pending[which]; pending[which] = [];
-  for (const c of list) await pc.addIceCandidate(c).catch(() => {});
+  const id = which === 'in' ? inId : outId;
+  for (const x of list) if (matches(x, id)) await pc.addIceCandidate(x.c).catch(() => {});
 }
 
 export const radio = {
@@ -81,9 +87,11 @@ export const radio = {
       if (p.t === 'ptt') { radio.peerTalking = !!p.on; onState('peer'); return; }
       if (p.t === 'offer') {
         if (inPc) try { inPc.close(); } catch {}
-        pending.in = [];
+        pending.in = pending.in.filter((x) => p.id && x.id === p.id);
+        inId = p.id || null;
+        const myIn = inId;
         inPc = new RTCPeerConnection(pcConfig());
-        inPc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'out', c: e.candidate, from: me });
+        inPc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'out', c: e.candidate, from: me, ...(myIn ? { id: myIn } : {}) });
         inPc.ontrack = (e) => {
           if (!audioEl) { audioEl = document.createElement('audio'); audioEl.autoplay = true; audioEl.setAttribute('playsinline', ''); document.body.append(audioEl); }
           audioEl.srcObject = e.streams[0] || new MediaStream([e.track]);
@@ -95,8 +103,8 @@ export const radio = {
         await flush('in');
         const ans = await inPc.createAnswer();
         await inPc.setLocalDescription(ans);
-        send({ t: 'answer', sdp: inPc.localDescription, from: me });
-      } else if (p.t === 'answer' && outPc && !outPc.remoteDescription) {
+        send({ t: 'answer', sdp: inPc.localDescription, from: me, ...(myIn ? { id: myIn } : {}) });
+      } else if (p.t === 'answer' && outPc && !outPc.remoteDescription && matches(p, outId)) {
         gotAnswer = true;
         await outPc.setRemoteDescription(p.sdp);
         await flush('out');
@@ -104,8 +112,9 @@ export const radio = {
         // кандидат для нашего приёмника (to:'in') пришёл от передатчика друга
         const which = p.to === 'in' ? 'in' : 'out';
         const pc = which === 'in' ? inPc : outPc;
-        if (pc && pc.remoteDescription) await pc.addIceCandidate(p.c).catch(() => {});
-        else pending[which].push(p.c);
+        const id = which === 'in' ? inId : outId;
+        if (pc && pc.remoteDescription && matches(p, id)) await pc.addIceCandidate(p.c).catch(() => {});
+        else if (!pc || !pc.remoteDescription) pending[which].push({ c: p.c, id: p.id });
       }
     } catch (ex) { console.warn('radio', ex); }
   },
@@ -125,11 +134,13 @@ async function connectOut() {
   if (outPc) try { outPc.close(); } catch {}
   radio.status = 'connecting'; onState('status');
   pending.out = []; gotAnswer = false;
+  const id = outId = newId();
   if (!extraIce.length) await loadIce();
+  if (id !== outId) return; // пока ждали, началась более новая попытка
   const pc = new RTCPeerConnection(pcConfig());
   outPc = pc;
   stream.getAudioTracks().forEach((t) => pc.addTrack(t, stream));
-  pc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'in', c: e.candidate, from: me });
+  pc.onicecandidate = (e) => e.candidate && send && send({ t: 'ice', to: 'in', c: e.candidate, from: me, id });
   pc.onconnectionstatechange = () => {
     if (pc !== outPc) return;
     if (pc.connectionState === 'connected') { clearTimeout(connectTimer); clearTimeout(retryTimer); retryN = 0; radio.status = 'ok'; warned = false; onState('status'); }
@@ -143,7 +154,8 @@ async function connectOut() {
   };
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
-  send({ t: 'offer', sdp: pc.localDescription, from: me });
+  if (pc !== outPc) return;
+  send({ t: 'offer', sdp: pc.localDescription, from: me, id });
   clearTimeout(connectTimer);
   connectTimer = setTimeout(() => {
     if (pc !== outPc || pc.connectionState === 'connected') return;
