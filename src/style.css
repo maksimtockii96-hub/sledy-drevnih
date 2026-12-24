@@ -339,3 +339,4 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .hl b { font-size: 22px; }
 .hl span { font-size: 11px; color: var(--muted); }
 .hl-streak { text-align: center; font-weight: 600; }
+.stat-table small.muted { color: var(--muted); font-size: 12px; font-weight: 400; }

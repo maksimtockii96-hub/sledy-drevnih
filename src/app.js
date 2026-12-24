@@ -346,7 +346,7 @@ function statSummary(rows) {
     const oppId = r.kind === 'bot' ? 'bot' : (mine === 0 ? r.p2 : r.p1) || '?';
     const oppName = mine === 0 ? r.p2_name : r.p1_name;
     let g = groups.get(oppId);
-    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at, bestMatch: [null, null], bigWin: [0, 0], streak: null, streakN: 0, streakDone: false });
+    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at, bestMatch: [null, null], bigWin: [0, 0], bigWinScore: ['', ''], streak: null, streakN: 0, streakDone: false });
     for (const rs of r.rounds || []) {
       const a = rs[mine], b = rs[1 - mine];
       g.rounds++; g.pts[0] += a; g.pts[1] += b;
@@ -360,7 +360,8 @@ function statSummary(rows) {
       if (a > b) g.w[0]++; else if (b > a) g.w[1]++; else g.draw++;
       g.bestMatch[0] = g.bestMatch[0] === null ? a : Math.max(g.bestMatch[0], a);
       g.bestMatch[1] = g.bestMatch[1] === null ? b : Math.max(g.bestMatch[1], b);
-      if (a > b) g.bigWin[0] = Math.max(g.bigWin[0], a - b); else if (b > a) g.bigWin[1] = Math.max(g.bigWin[1], b - a);
+      if (a > b && a - b > g.bigWin[0]) { g.bigWin[0] = a - b; g.bigWinScore[0] = `${a}:${b}`; }
+      if (b > a && b - a > g.bigWin[1]) { g.bigWin[1] = b - a; g.bigWinScore[1] = `${b}:${a}`; }
       // серия: матчи идут от новых к старым, считаем подряд одинаковые итоги
       const res = a > b ? 'w' : b > a ? 'l' : 'd';
       if (!g.streakDone) { if (g.streak === null || g.streak === res) { g.streak = res; g.streakN++; } else g.streakDone = true; }
@@ -417,7 +418,8 @@ async function renderStats() {
           h('thead', null, h('tr', null, h('th', null, 'Рекорды'), h('th', null, me), h('th', null, g.name || ''))),
           h('tbody', null,
             line('Лучший счёт за матч', g.bestMatch[0] ?? 0, g.bestMatch[1] ?? 0),
-            line('Самая крупная победа', g.bigWin[0], g.bigWin[1]))),
+            h('tr', null, h('td', null, 'Самый большой отрыв в матче'),
+              ...[0, 1].map((i) => h('td', { class: g.bigWin[i] > g.bigWin[1 - i] ? 'win' : '' }, g.bigWin[i] ? h('span', null, '+' + g.bigWin[i], h('br'), h('small', { class: 'muted' }, g.bigWinScore[i])) : '—'))))),
         g.streakN >= 2 && g.streak !== 'd' ? h('div', { class: 'hl-streak' }, `🔥 ${g.streak === 'w' ? me : g.name} выигрывает ${g.streakN} ${plural(g.streakN, 'матч', 'матча', 'матчей')} подряд`) : null) : null,
       h('table', { class: 'score-table stat-table' },
         h('thead', null, h('tr', null, h('th', null, ''), h('th', null, me), h('th', null, g.name || ''))),
