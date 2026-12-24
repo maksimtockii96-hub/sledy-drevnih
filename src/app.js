@@ -468,11 +468,47 @@ async function renderStats() {
     const a = mine === 0 ? r.score1 : r.score2, b = mine === 0 ? r.score2 : r.score1;
     const opp = mine === 0 ? r.p2_name : r.p1_name;
     const res = !r.finished ? 'не доигран' : a > b ? '🏆 победа' : a < b ? 'поражение' : 'ничья';
-    return h('div', { class: 'match-row' + (r.finished && a > b ? ' won' : '') },
+    return h('div', { class: 'match-row' + (r.finished && a > b ? ' won' : ''), onclick: () => { statOpen = r; renderStats(); } },
       h('div', { class: 'mr-main' }, h('b', null, `${a} : ${b}`), ' ', `против ${opp}`),
       h('div', { class: 'mr-sub' }, `${fmtDay(r.updated_at)} · ${res}` + (r.finished ? '' : ` (${(r.rounds || []).length} из 3)`)));
   });
-  body.replaceChildren(...cards, h('h3', null, 'Матчи'), h('div', { class: 'match-list' }, ...list));
+  body.replaceChildren(...cards, h('h3', null, 'Матчи'), h('div', { class: 'match-list' }, ...list), statOpen ? matchModal(statOpen) : null);
+}
+
+// Прошедший матч: счёт по раундам, итоговые столы (если запомнены) и разбор
+let statOpen = null;
+function tableView(exp, me, myName, oppName) {
+  const op = 1 - me;
+  const cards = (col) => col.length ? col.map((c) => (isWager(c) ? '🤝' : String(cardValue(c)))).join(' ') : '—';
+  const sc = [scorePlayer(exp[me]), scorePlayer(exp[op])];
+  return h('table', { class: 'score-table past-table' },
+    h('thead', null, h('tr', null, h('th', null, ''), h('th', null, myName), h('th', null, oppName))),
+    h('tbody', null,
+      ...ROUTES.map((r, i) => h('tr', null,
+        h('td', { style: `color:${r.key === 'peaks' ? '#6d7f8e' : r.color}` }, r.icon),
+        h('td', null, h('div', { class: 'pc' }, cards(exp[me][i])), h('small', { class: 'muted' }, formula(sc[0].cols[i]))),
+        h('td', null, h('div', { class: 'pc' }, cards(exp[op][i])), h('small', { class: 'muted' }, formula(sc[1].cols[i]))))),
+      h('tr', { class: 'sum' }, h('td', null, 'Итог'), h('td', null, fmtScore(sc[0].total)), h('td', null, fmtScore(sc[1].total)))));
+}
+function matchModal(r) {
+  const me = r.p1 === user.id ? 0 : 1;
+  const myName = user.name, oppName = (me === 0 ? r.p2_name : r.p1_name) || 'соперник';
+  const a = me === 0 ? r.score1 : r.score2, b = me === 0 ? r.score2 : r.score1;
+  const close = () => { statOpen = null; renderStats(); };
+  const tables = r.tables || {};
+  return h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'modal' },
+    h('h2', null, `${myName} ${a} : ${b} ${oppName}`),
+    h('div', { class: 'stat-sub' }, fmtDay(r.updated_at) + (r.finished ? '' : ' · не доигран')),
+    h('table', { class: 'score-table hist' },
+      h('tbody', null,
+        ...(r.rounds || []).map((x, i) => h('tr', null, h('td', null, `Раунд ${i + 1}`), h('td', null, fmtScore(x[me])), h('td', null, fmtScore(x[1 - me])))),
+        h('tr', { class: 'sum' }, h('td', null, 'Всего'), h('td', null, String(a)), h('td', null, String(b))))),
+    ...(r.rounds || []).map((x, i) => tables[i + 1]
+      ? h('details', { class: 'past-round' }, h('summary', null, `Стол в конце раунда ${i + 1}`), tableView(tables[i + 1], me, myName, oppName))
+      : null),
+    Object.keys(tables).length ? null : h('div', { class: 'hint' }, 'Итоговые столы запоминаются с матчей, сыгранных после этого обновления.'),
+    r.analysis ? analysisView(r.analysis, me, myName, oppName) : (r.finished ? h('div', { class: 'hint' }, 'Разбора для этого матча нет.') : null),
+    h('div', { class: 'modal-actions' }, h('button', { class: 'btn primary', onclick: close }, 'Закрыть'))));
 }
 
 function gameItem(g) {
@@ -544,7 +580,8 @@ function recordResult(g) {
   const p = g.bot
     ? api.recordBotMatch(g.logId, st.matchNo || 1, user.name, rs, st.phase === 'matchEnd')
     : api.recordMatch(g.id);
-  p.catch(() => recorded.delete(key));
+  // итоговый стол раунда — чтобы потом посмотреть его из статистики
+  p.then(() => api.saveTable && api.saveTable(g.bot ? g.logId : g.id, st.matchNo || 1, rs.length, st.exp)).catch(() => recorded.delete(key));
 }
 
 // Копия партии с ботом уходит на сервер, чтобы потом разобрать ходы
@@ -992,10 +1029,14 @@ function analysisBlock(st, myName, oppName) {
   const box = (...kids) => h('div', { class: 'an' }, h('h3', null, '📈 Разбор матча'), ...kids);
   if (e.status === 'work') return box(h('div', { class: 'hint' }, 'Считаю шансы: разыгрываю каждую раздачу много раз…'), h('div', { class: 'an-progress' }, h('i', { style: `width:${Math.round((e.progress || 0) * 100)}%` })));
   if (e.status === 'none') return box(h('div', { class: 'hint' }, 'Для этого матча нет записи раздач, разбор не получится.'));
-  const me = seat, op = 1 - seat;
+  return analysisView(e.data, seat, myName, oppName);
+}
+function analysisView(data, me, myName, oppName) {
+  const box = (...kids) => h('div', { class: 'an' }, h('h3', null, '📈 Разбор матча'), ...kids);
+  const op = 1 - me;
   const ch = (p0) => (me === 0 ? [p0, 100 - p0] : [100 - p0, p0]);
   let skill = [0, 0];
-  const rounds = e.data.rounds.map((r, i) => {
+  const rounds = data.rounds.map((r, i) => {
     const rw = ch(r.chance), rs = ch(r.chanceStart), mw = ch(r.match);
     const act = [r.actual[me], r.actual[op]], exp = [r.expect[me], r.expect[op]], best = [r.best[me], r.best[op]];
     const d = [act[0] - exp[0], act[1] - exp[1]];
@@ -1020,7 +1061,7 @@ function analysisBlock(st, myName, oppName) {
       h('div', null, h('b', null, myName + ': '), signed(skill[0]), ' очков против ожиданий · ', verdict('', skill[0]).trim()),
       h('div', null, h('b', null, oppName + ': '), signed(skill[1]), ' очков против ожиданий · ', verdict('', skill[1]).trim())),
     ...rounds,
-    h('div', { class: 'an-note' }, `Каждую раздачу ${e.data.n} раз разыграли два одинаковых по силе компьютерных игрока. «По раздаче» значит с теми картами, которые пришли на самом деле. «Стартовая рука» значит, что колода каждый раз перемешивалась. «Можно было набрать» — лучший результат в этих розыгрышах.`));
+    h('div', { class: 'an-note' }, `Каждую раздачу ${data.n} раз разыграли два одинаковых по силе компьютерных игрока. «По раздаче» значит с теми картами, которые пришли на самом деле. «Стартовая рука» значит, что колода каждый раз перемешивалась. «Можно было набрать» — лучший результат в этих розыгрышах.`));
 }
 
 // Рация: нажал — микрофон включён (кнопка горит), нажал ещё раз — выключен.

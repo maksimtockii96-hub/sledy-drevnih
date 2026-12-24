@@ -357,3 +357,9 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .an-table tr.sub td { color: var(--muted); font-size: 12px; }
 .an-table .win { color: #b5562c; font-weight: 700; }
 .an-note { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.match-row { cursor: pointer; }
+.past-round { border: 1px solid rgba(0,0,0,.1); border-radius: 10px; padding: 6px 8px; }
+.past-round summary { font-weight: 700; cursor: pointer; }
+.past-table { width: 100%; font-size: 13px; margin-top: 6px; }
+.past-table .pc { font-weight: 600; letter-spacing: .5px; }
+.past-table small.muted { color: var(--muted); font-size: 11px; }

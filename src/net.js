@@ -176,6 +176,10 @@ function supabaseBackend() {
       const { error } = await sb.rpc('record_bot_match', { p_key: key, p_match_no: matchNo, p_name: name, p_rounds: rounds, p_finished: finished });
       if (error) throw error;
     },
+    async saveTable(key, matchNo, round, exp) {
+      const { error } = await sb.rpc('save_table', { p_key: key, p_match_no: matchNo, p_round: round, p_exp: exp });
+      if (error) throw error;
+    },
     async matchDeals(gameId) {
       const { data, error } = await sb.rpc('match_deals', { p_game: gameId });
       if (error) throw error;
@@ -290,6 +294,10 @@ function demoBackend() {
       putResult({ game_key: key, match_no: matchNo, kind: 'bot', p1: me().id, p2: null, p1_name: name, p2_name: 'Следопыт 🤖', rounds, finished });
     },
     async matchDeals() { return null; },
+    async saveTable(key, matchNo, round, exp) {
+      const list = load('results', []); const r = list.find((x) => x.game_key === key && x.match_no === matchNo);
+      if (r) { r.tables = { ...(r.tables || {}), [round]: exp }; save('results', list); }
+    },
     async saveAnalysis(key, matchNo, analysis) {
       const list = load('results', []); const r = list.find((x) => x.game_key === key && x.match_no === matchNo);
       if (r && r.finished && !r.analysis) { r.analysis = analysis; save('results', list); }
