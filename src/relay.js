@@ -57,7 +57,7 @@ export function wakeAudio() {
 }
 
 // ---- передача ----
-let proc = null, src = null, mute = null, buf = [], seq = 0, hang = 0, sendFn = null;
+let proc = null, src = null, mute = null, buf = [], seq = 0, hang = 0, sendFn = null, gain = 4;
 export function startSend(stream, send) {
   sendFn = send;
   if (proc) return;
@@ -80,8 +80,12 @@ export function startSend(stream, send) {
       let e2 = 0; for (const v of part) e2 += v * v;
       const loud = Math.sqrt(e2 / CHUNK) > 0.012;
       if (loud) hang = 2; else if (hang > 0) hang--; else continue;   // тишину не шлём
+      // выравниваем громкость: тихий голос поднимаем до нормального уровня (не больше чем в 12 раз)
+      const rms = Math.sqrt(e2 / CHUNK);
+      const want = Math.min(12, 0.16 / Math.max(rms, 1e-4));
+      gain = loud ? gain * 0.5 + want * 0.5 : Math.min(gain, want);
       const pcm = new Int16Array(CHUNK);
-      for (let i = 0; i < CHUNK; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(part[i] * 32767 * 1.4)));
+      for (let i = 0; i < CHUNK; i++) { const v = Math.tanh(part[i] * gain * 1.2) / 1.2; pcm[i] = Math.round(Math.max(-1, Math.min(1, v)) * 32767); }
       if (sendFn) sendFn({ t: 'au', s: seq++, n: CHUNK, d: toB64(encode(pcm)) });
     }
   };
@@ -94,7 +98,16 @@ export function stopSend() {
 export const sending = () => !!proc;
 
 // ---- приём ----
-let playAt = 0;
+let playAt = 0, out = null;
+// Выход погромче: усиление и ограничитель, чтобы не хрипело
+function outNode(c) {
+  if (out) return out;
+  const g = c.createGain(); g.gain.value = 2.2;
+  const comp = c.createDynamicsCompressor();
+  comp.threshold.value = -10; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.2;
+  g.connect(comp); comp.connect(c.destination);
+  return (out = g);
+}
 export function receive(p) {
   const c = audioCtx(); if (!c || !p || !p.d) return;
   const pcm = decode(fromB64(p.d), Math.min(p.n || CHUNK, 16000));
@@ -102,7 +115,7 @@ export function receive(p) {
   const ab = c.createBuffer(1, n, c.sampleRate);
   const out = ab.getChannelData(0); const k = RATE / c.sampleRate;
   for (let i = 0; i < n; i++) { const t = i * k, a = Math.floor(t), f = t - a; out[i] = pcm[a] * (1 - f) + (pcm[Math.min(pcm.length - 1, a + 1)] || 0) * f; }
-  const node = c.createBufferSource(); node.buffer = ab; node.connect(c.destination);
+  const node = c.createBufferSource(); node.buffer = ab; node.connect(outNode(c));
   const now = c.currentTime;
   if (playAt < now + 0.05 || playAt > now + 1.5) playAt = now + 0.15;   // небольшой запас от рывков сети
   node.start(playAt); playAt += ab.duration;
