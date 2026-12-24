@@ -78,6 +78,8 @@ export function startSend(stream, send) {
     while (buf.length >= CHUNK) {
       const part = buf.splice(0, CHUNK);
       let e2 = 0; for (const v of part) e2 += v * v;
+      // пока слышен друг, свой микрофон не шлём: как в настоящей рации, говорит один
+      if (hearing()) { hang = 0; continue; }
       const loud = Math.sqrt(e2 / CHUNK) > 0.012;
       if (loud) hang = 2; else if (hang > 0) hang--; else continue;   // тишину не шлём
       // выравниваем громкость: тихий голос поднимаем до нормального уровня (не больше чем в 12 раз)
@@ -119,4 +121,24 @@ export function receive(p) {
   const now = c.currentTime;
   if (playAt < now + 0.05 || playAt > now + 1.5) playAt = now + 0.15;   // небольшой запас от рывков сети
   node.start(playAt); playAt += ab.duration;
+  rxUntil = Math.max(rxUntil, performance.now() + (playAt - now) * 1000 + 300);
+}
+
+// Друг сейчас слышен (через сервер или напрямую)
+let rxUntil = 0;
+export const hearing = () => performance.now() < rxUntil;
+// Прямое соединение: следим за громкостью входящего звука, чтобы знать, когда друг говорит
+let mon = null;
+export function monitor(stream) {
+  const c = audioCtx(); if (!c || !stream) return;
+  try { if (mon) { mon.src.disconnect(); clearInterval(mon.t); } } catch {}
+  const src = c.createMediaStreamSource(stream);
+  const an = c.createAnalyser(); an.fftSize = 512; src.connect(an);
+  const data = new Float32Array(an.fftSize);
+  const t = setInterval(() => {
+    an.getFloatTimeDomainData(data);
+    let e = 0; for (const v of data) e += v * v;
+    if (Math.sqrt(e / data.length) > 0.02) rxUntil = Math.max(rxUntil, performance.now() + 500);
+  }, 80);
+  mon = { src, t };
 }

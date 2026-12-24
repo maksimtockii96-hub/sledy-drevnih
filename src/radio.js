@@ -1,7 +1,7 @@
 // Рация: держишь кнопку — друг слышит сразу. Голос идёт напрямую между телефонами (WebRTC),
 // договариваются они через тот же канал игры. Звук в одну сторону: у каждого свой «передатчик».
 import { CONFIG } from './config.js';
-import { startSend, stopSend, sending, receive, wakeAudio } from './relay.js';
+import { startSend, stopSend, sending, receive, wakeAudio, hearing, monitor } from './relay.js';
 // Сколько ждать прямого соединения, прежде чем пустить голос через сервер
 const DIRECT_WAIT = 6000;
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, ...(CONFIG.turn || [])];
@@ -74,7 +74,7 @@ export const radio = {
     wantTalk = true;
     if (!navigator.mediaDevices || !window.RTCPeerConnection) { fail('На этом устройстве рация не поддерживается.'); return; }
     if (!stream) {
-      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
       catch { fail('Нет доступа к микрофону. Разрешите его в настройках браузера.'); wantTalk = false; return; }
       stream.getAudioTracks().forEach((t) => { t.enabled = false; });
     }
@@ -103,6 +103,7 @@ export const radio = {
           if (!audioEl) { audioEl = document.createElement('audio'); audioEl.autoplay = true; audioEl.setAttribute('playsinline', ''); document.body.append(audioEl); }
           audioEl.srcObject = e.streams[0] || new MediaStream([e.track]);
           audioEl.play().catch(() => {});
+          monitor(audioEl.srcObject);
         };
         const pc = inPc;
         await pc.setRemoteDescription(p.sdp);
@@ -127,6 +128,12 @@ export const radio = {
   },
 };
 
+// Пока друг говорит, свой микрофон приглушаем (эхоподавление выключено, чтобы друга было громко слышно)
+setInterval(() => {
+  if (!stream || !talking) return;
+  const on = !hearing();
+  stream.getAudioTracks().forEach((t) => { if (t.enabled !== on) t.enabled = on; });
+}, 100);
 function setTalk(on) {
   if (talking === on) return;
   talking = on; radio.talking = on;
