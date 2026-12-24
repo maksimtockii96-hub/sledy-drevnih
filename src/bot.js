@@ -277,3 +277,11 @@ export function thinkActionSync(st, seat, opt = {}) {
   const g = thinkGen(st, seat, opt);
   for (;;) { const r = g.next(); if (r.done) return r.value; }
 }
+
+// Разыграть раунд до конца двумя одинаковыми ботами (для разбора матча). Возвращает очки [место 0, место 1].
+export function playOutRound(s, rnd) {
+  const P = { ...FAST, mix: DEFAULT_P.mix };
+  let guard = 0;
+  while (s.phase === 'play' && guard++ < 300) s = applyAction(s, s.turn, botAction(s, s.turn, P, rnd));
+  return [scorePlayer(s.exp[0]).total, scorePlayer(s.exp[1]).total];
+}

@@ -8,6 +8,7 @@ import { sfx, isMuted, setMuted } from './sound.js';
 import { chat } from './chat.js';
 import { botAction, thinkAction } from './bot.js';
 import { radio } from './radio.js';
+import { analyzeMatch, matchDeals } from './analysis.js';
 
 injectCardArt(ROUTES);
 
@@ -353,13 +354,22 @@ function statSummary(rows) {
     const oppId = r.kind === 'bot' ? 'bot' : (mine === 0 ? r.p2 : r.p1) || '?';
     const oppName = mine === 0 ? r.p2_name : r.p1_name;
     let g = groups.get(oppId);
-    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at, bestMatch: [null, null], bigWin: [0, 0], bigWinScore: ['', ''], streak: null, streakN: 0, streakDone: false });
+    if (!g) groups.set(oppId, g = { name: oppName, bot: r.kind === 'bot', played: 0, w: [0, 0], draw: 0, rw: [0, 0], rounds: 0, pts: [0, 0], best: [null, null], last: r.updated_at, bestMatch: [null, null], bigWin: [0, 0], bigWinScore: ['', ''], streak: null, streakN: 0, streakDone: false, skR: 0, sk: [0, 0], upset: [0, 0] });
     for (const rs of r.rounds || []) {
       const a = rs[mine], b = rs[1 - mine];
       g.rounds++; g.pts[0] += a; g.pts[1] += b;
       if (a > b) g.rw[0]++; else if (b > a) g.rw[1]++;
       g.best[0] = g.best[0] === null ? a : Math.max(g.best[0], a);
       g.best[1] = g.best[1] === null ? b : Math.max(g.best[1], b);
+    }
+    if (r.analysis && Array.isArray(r.analysis.rounds)) {
+      for (const x of r.analysis.rounds) {
+        g.skR++;
+        g.sk[0] += x.actual[mine] - x.expect[mine]; g.sk[1] += x.actual[1 - mine] - x.expect[1 - mine];
+        const c = mine === 0 ? x.chance : 100 - x.chance;   // мой шанс выиграть раунд по раздаче
+        if (c < 40 && x.actual[mine] > x.actual[1 - mine]) g.upset[0]++;
+        if (100 - c < 40 && x.actual[1 - mine] > x.actual[mine]) g.upset[1]++;
+      }
     }
     if (r.finished) {
       g.played++;
@@ -430,6 +440,12 @@ async function renderStats() {
             line('Лучший счёт за матч', g.bestMatch[0] ?? 0, g.bestMatch[1] ?? 0),
             h('tr', null, h('td', null, 'Самый большой отрыв в матче'),
               ...[0, 1].map((i) => h('td', { class: g.bigWin[i] > g.bigWin[1 - i] ? 'win' : '' }, g.bigWin[i] ? h('span', null, '+' + g.bigWin[i], h('br'), h('small', { class: 'muted' }, g.bigWinScore[i])) : '—'))))),
+        g.skR ? h('table', { class: 'score-table stat-table' },
+          h('thead', null, h('tr', null, h('th', null, 'Мастерство'), h('th', null, me), h('th', null, g.name || ''))),
+          h('tbody', null,
+            h('tr', null, h('td', null, 'Против ожиданий, в среднем за раунд'), ...[0, 1].map((i) => h('td', { class: g.sk[i] > g.sk[1 - i] ? 'win' : '' }, signed(Math.round(g.sk[i] / g.skR))))),
+            line('Вытащил раунд при шансах ниже 40%', g.upset[0], g.upset[1]),
+            h('tr', null, h('td', null, 'Разобрано раундов'), h('td', { colspan: 2 }, String(g.skR))))) : null,
         g.streakN >= 2 && g.streak !== 'd' ? h('div', { class: 'hl-streak' }, `🔥 ${g.streak === 'w' ? me : g.name} выигрывает ${g.streakN} ${plural(g.streakN, 'матч', 'матча', 'матчей')} подряд`) : null) : null,
       h('table', { class: 'score-table stat-table' },
         h('thead', null, h('tr', null, h('th', null, ''), h('th', null, me), h('th', null, g.name || ''))),
@@ -555,6 +571,7 @@ function openBotGame(fresh) {
   }
   if (!g.logId) { g.logId = uuid(); saveBotGame(g); }
   logBotGame(g, true);
+  recordResult(g);
   game = g; seat = 0;
   syncTurnClock();
   render();
@@ -918,6 +935,7 @@ function endModal(st, myName, oppName) {
     h('table', { class: 'score-table hist' },
       h('tbody', null, history,
         h('tr', { class: 'sum' }, h('td', null, 'Всего'), h('td', null, String(t[seat])), h('td', null, String(t[1 - seat]))))),
+    isEnd ? analysisBlock(st, myName, oppName) : null,
     h('div', { class: 'modal-actions' },
       h('button', { class: 'btn', onclick: () => { dismissedEnd = game.version; render(); } }, 'Посмотреть стол'),
       isEnd
@@ -925,6 +943,77 @@ function endModal(st, myName, oppName) {
         : h('button', { class: 'btn primary', onclick: () => commit(nextRound(st)) }, 'Следующий раунд'),
     ),
   ));
+}
+
+// ---------- Разбор матча: шансы и мастерство (только после 3 раундов) ----------
+const anCache = new Map();   // ключ матча → { status, progress, data }
+function anKey(g, st) { return `${g.bot ? g.logId : g.id}:${st.matchNo || 1}`; }
+function loadAn(k) { try { return JSON.parse(localStorage.getItem('an:' + k) || 'null'); } catch { return null; } }
+async function runAnalysis(g, st, k) {
+  const e = { status: 'work', progress: 0, data: null };
+  anCache.set(k, e);
+  try {
+    let deals = matchDeals(st);
+    if (!deals && !g.bot && api.matchDeals) deals = await api.matchDeals(g.id).catch(() => null);
+    if (!deals && api.listResults) {
+      // раздачи уже не достать — может, разбор успел сохранить соперник
+      const rows = await api.listResults().catch(() => []);
+      const r = rows.find((x) => x.game_key === k.split(':')[0] && x.match_no === (st.matchNo || 1) && x.analysis);
+      if (r) { e.data = r.analysis; e.status = 'ok'; render(); return; }
+    }
+    if (!deals) { e.status = 'none'; render(); return; }
+    let last = 0;
+    const data = await analyzeMatch(st, deals, k, (p) => { e.progress = p; if (p - last > 0.08 || p === 1) { last = p; const el = document.querySelector('.an-progress i'); if (el) el.style.width = Math.round(p * 100) + '%'; } });
+    if (!data) { e.status = 'none'; render(); return; }
+    e.data = data; e.status = 'ok';
+    try { localStorage.setItem('an:' + k, JSON.stringify(data)); } catch {}
+    if (api.saveAnalysis) {
+      // итог матча мог ещё не дойти до таблицы — сначала записываем его, потом разбор
+      const save = () => api.saveAnalysis(k.slice(0, k.lastIndexOf(':')), st.matchNo || 1, data);
+      setTimeout(() => save().catch(() => {}), 2500);
+    }
+  } catch (ex) { console.warn(ex); e.status = 'none'; }
+  render();
+}
+function pct(a) { return a + '%'; }
+function signed(n) { return n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0'; }
+function analysisBlock(st, myName, oppName) {
+  const g = game; if (!g) return null;
+  const k = anKey(g, st);
+  let e = anCache.get(k);
+  if (!e) { const saved = loadAn(k); if (saved) anCache.set(k, e = { status: 'ok', data: saved }); else { runAnalysis(g, st, k); e = anCache.get(k); } }
+  const box = (...kids) => h('div', { class: 'an' }, h('h3', null, '📈 Разбор матча'), ...kids);
+  if (e.status === 'work') return box(h('div', { class: 'hint' }, 'Считаю шансы: разыгрываю каждую раздачу много раз…'), h('div', { class: 'an-progress' }, h('i', { style: `width:${Math.round((e.progress || 0) * 100)}%` })));
+  if (e.status === 'none') return box(h('div', { class: 'hint' }, 'Для этого матча нет записи раздач, разбор не получится.'));
+  const me = seat, op = 1 - seat;
+  const ch = (p0) => (me === 0 ? [p0, 100 - p0] : [100 - p0, p0]);
+  let skill = [0, 0];
+  const rounds = e.data.rounds.map((r, i) => {
+    const rw = ch(r.chance), rs = ch(r.chanceStart), mw = ch(r.match);
+    const act = [r.actual[me], r.actual[op]], exp = [r.expect[me], r.expect[op]], best = [r.best[me], r.best[op]];
+    const d = [act[0] - exp[0], act[1] - exp[1]];
+    skill = [skill[0] + d[0], skill[1] + d[1]];
+    const row = (t, a, b, cls = '') => h('tr', { class: cls }, h('td', null, t), h('td', null, a), h('td', null, b));
+    const hi = (x, y) => (x > y ? 'win' : '');
+    return h('div', { class: 'an-round' },
+      h('div', { class: 'an-head' }, `Раунд ${i + 1}`, h('b', null, `${act[0]} : ${act[1]}`)),
+      h('table', { class: 'score-table an-table' },
+        h('thead', null, h('tr', null, h('th', null, ''), h('th', null, myName), h('th', null, oppName))),
+        h('tbody', null,
+          h('tr', null, h('td', null, 'Шанс выиграть раунд по раздаче'), h('td', { class: hi(rw[0], rw[1]) }, pct(rw[0])), h('td', { class: hi(rw[1], rw[0]) }, pct(rw[1]))),
+          row('…если смотреть только стартовую руку', pct(rs[0]), pct(rs[1]), 'sub'),
+          h('tr', null, h('td', null, 'Шанс выиграть матч к этому раунду'), h('td', { class: hi(mw[0], mw[1]) }, pct(mw[0])), h('td', { class: hi(mw[1], mw[0]) }, pct(mw[1]))),
+          row('Ожидалось набрать', String(exp[0]), String(exp[1]), 'sub'),
+          row('Можно было набрать до', String(best[0]), String(best[1]), 'sub'),
+          h('tr', null, h('td', null, 'Сыграли против ожиданий'), h('td', { class: d[0] > d[1] ? 'win' : '' }, signed(d[0])), h('td', { class: d[1] > d[0] ? 'win' : '' }, signed(d[1]))))));
+  });
+  const verdict = (n, d) => d >= 15 ? `${n} сыграл заметно лучше своих карт` : d <= -15 ? `${n} сыграл хуже, чем позволяли карты` : `${n} сыграл примерно по картам`;
+  return box(
+    h('div', { class: 'an-sum' },
+      h('div', null, h('b', null, myName + ': '), signed(skill[0]), ' очков против ожиданий · ', verdict('', skill[0]).trim()),
+      h('div', null, h('b', null, oppName + ': '), signed(skill[1]), ' очков против ожиданий · ', verdict('', skill[1]).trim())),
+    ...rounds,
+    h('div', { class: 'an-note' }, `Каждую раздачу ${e.data.n} раз разыграли два одинаковых по силе компьютерных игрока. «По раздаче» значит с теми картами, которые пришли на самом деле. «Стартовая рука» значит, что колода каждый раз перемешивалась. «Можно было набрать» — лучший результат в этих розыгрышах.`));
 }
 
 // Рация: нажал — микрофон включён (кнопка горит), нажал ещё раз — выключен.

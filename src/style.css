@@ -344,3 +344,16 @@ input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-ca
 .period-row.dates { justify-content: center; gap: 10px; color: #e8dcc4; font-weight: 600; flex-wrap: wrap; }
 .period-row.dates input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1.5px solid #cdb994; background: rgba(0,0,0,.25); color: #e8dcc4; color-scheme: dark; }
 .period-row.dates label { display: inline-flex; align-items: center; gap: 6px; }
+/* Разбор матча */
+.an { border-top: 1px solid rgba(0,0,0,.12); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.an h3 { margin: 0; text-align: center; font-family: Georgia, serif; }
+.an-progress { height: 8px; background: rgba(0,0,0,.1); border-radius: 4px; overflow: hidden; }
+.an-progress i { display: block; height: 100%; background: #b5562c; transition: width .2s; }
+.an-sum { background: rgba(0,0,0,.06); border-radius: 10px; padding: 8px 10px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.an-round { border: 1px solid rgba(0,0,0,.1); border-radius: 10px; padding: 6px 8px; }
+.an-head { display: flex; justify-content: space-between; font-weight: 700; padding: 2px 4px 4px; }
+.an-table { width: 100%; font-size: 13px; }
+.an-table td:first-child { text-align: left; }
+.an-table tr.sub td { color: var(--muted); font-size: 12px; }
+.an-table .win { color: #b5562c; font-weight: 700; }
+.an-note { font-size: 11px; color: var(--muted); line-height: 1.35; }
